@@ -184,13 +184,27 @@ function parseExcel(filePath: string): ParsedRow[] {
   const rows: unknown[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
   if (rows.length === 0) throw new Error("Sheet is empty.");
 
-  // Find the header row — the first row that has at least two non-empty cells
-  let headerRowIdx = 0;
+  // Find the header row — the first row in which both a name and a quantity column
+  // are detected. Falls back to the first row with two non-empty cells.
+  let headerRowIdx = -1;
   for (let i = 0; i < Math.min(rows.length, 10); i++) {
-    const nonEmpty = (rows[i] ?? []).filter((c) => c !== null && c !== "");
-    if (nonEmpty.length >= 2) {
+    const cells = (rows[i] ?? []).map((c) => String(c ?? "").trim());
+    if (
+      detectColumn(cells, COL_PATTERNS.name) !== -1 &&
+      detectColumn(cells, COL_PATTERNS.qty) !== -1
+    ) {
       headerRowIdx = i;
       break;
+    }
+  }
+  if (headerRowIdx === -1) {
+    headerRowIdx = 0;
+    for (let i = 0; i < Math.min(rows.length, 10); i++) {
+      const nonEmpty = (rows[i] ?? []).filter((c) => c !== null && c !== "");
+      if (nonEmpty.length >= 2) {
+        headerRowIdx = i;
+        break;
+      }
     }
   }
 
