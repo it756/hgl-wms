@@ -33,6 +33,7 @@
     "seed:jara:units": "npm run seed:backup && npx tsx scripts/seed/seed_jara_units.ts",
     "seed:ejabali:stock": "npm run seed:backup && npx tsx scripts/seed/seed_ejabali_stock.ts",
     "seed:ejabali:q2": "npm run seed:backup && npx tsx scripts/seed/seed_ejabali_q2_stock.ts",
+    "seed:ejabali:q1": "npm run seed:backup && npx tsx scripts/seed/seed_ejabali_q1_stock.ts",
     "seed:leopards:stock": "npm run seed:backup && npx tsx scripts/seed/seed_leopards_hill_stock.ts",
     "seed:hgc:stock": "npm run seed:backup && npx tsx scripts/seed/seed_hgc_stock.ts",
     "seed:harvest:stock": "npm run seed:backup && npx tsx scripts/seed/seed_harvest_stock.ts",

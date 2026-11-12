@@ -49,6 +49,8 @@ manual-plan.md
 
 # Seed backups (local only)
 scripts/seed/backups/
+# Seed reconciliation reports (local only)
+scripts/seed/reports/
 
 # terraform
 **/.terraform/*
