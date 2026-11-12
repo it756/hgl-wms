@@ -46,6 +46,7 @@ interface Row {
   name: string;
   quantity: number;
   uom: string;
+  description: string | null;
 }
 
 /** Minimal CSV parser supporting quoted fields and escaped quotes. */
