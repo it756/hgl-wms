@@ -28,6 +28,7 @@ interface IssuedTransfer {
   transfer_line_items: {
     product_id: string;
     requested_quantity: number;
+    issued_quantity: number;
     product_name?: string;
     sku?: string;
   }[];
@@ -124,7 +125,7 @@ export default function SubmitGRNPage() {
         product_id: l.product_id,
         product_name: l.product_name || `Product Code ${l.product_id}`,
         sku: l.sku || `SKU-${l.product_id}`,
-        issued_quantity: l.requested_quantity,
+        issued_quantity: l.issued_quantity,
         quantity_received: "",
         variance_notes: "",
       })),

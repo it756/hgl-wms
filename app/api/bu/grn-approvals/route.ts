@@ -79,10 +79,19 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Forbidden: BU Manager only" }, { status: 403 });
     }
 
-    const body = await req.json();
-    const grnId = body?.grn_id;
-    const action = body?.action;
-    const notes = body?.notes;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Request body must be an object" }, { status: 400 });
+    }
+    const requestBody = body as { grn_id?: unknown; action?: unknown; notes?: unknown };
+    const grnId = requestBody.grn_id;
+    const action = requestBody.action;
+    const notes = requestBody.notes;
     if (typeof grnId !== "string" || !grnId) {
       return NextResponse.json({ error: "grn_id is required" }, { status: 400 });
     }

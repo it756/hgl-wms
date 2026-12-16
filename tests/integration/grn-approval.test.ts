@@ -256,9 +256,54 @@ describe("BU Manager GRN approval", () => {
     expect(body[1].retry_after_rejection).toBe(true);
   });
 
+  it("uses actual issued quantities when preparing the GRN for variance review", async () => {
+    mockGetUser.mockResolvedValue({
+      id: "staff-001",
+      user_metadata: { role: "UNIT_STAFF" },
+    });
+    const candidate = {
+      id: "transfer-short-issue",
+      status: "ISSUED",
+      transfer_line_items: [
+        {
+          product_id: "product-001",
+          destination_unit_id: "unit-001",
+          requested_quantity: 12,
+        },
+      ],
+      issuances: [
+        {
+          issuance_line_items: [
+            {
+              product_id: "product-001",
+              destination_unit_id: "unit-001",
+              quantity_issued: 8,
+            },
+          ],
+        },
+      ],
+    };
+    mockFrom.mockImplementation((table: string) => {
+      if (table === "profiles") return makeChain({ unit_id: "unit-001" });
+      if (table === "transfer_requests") return makeChain([candidate]);
+      if (table === "grns") return makeChain([]);
+      return makeChain([]);
+    });
+
+    const { GET } = await import("../../app/api/grns/available/route");
+    const response = await GET(new Request("http://localhost/api/grns/available"));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body[0].transfer_line_items[0]).toMatchObject({
+      requested_quantity: 12,
+      issued_quantity: 8,
+    });
+  });
+
   it("backfills existing GRNs as approved and gates only station-level stock", () => {
     const migration = readFileSync(
-      resolve(process.cwd(), "supabase\\migrations\\051_sbu_grn_approval.sql"),
+      resolve(process.cwd(), "supabase/migrations/051_sbu_grn_approval.sql"),
       "utf8",
     );
 
@@ -269,5 +314,6 @@ describe("BU Manager GRN approval", () => {
     expect(migration).toContain("DROP INDEX IF EXISTS public.idx_grns_transfer_unit_unique");
     expect(migration).toContain("FOR UPDATE");
     expect(migration).toContain("v_retry_after_rejection");
+    expect(migration).toContain("SELECT ili.product_id, ili.quantity_issued");
   });
 });

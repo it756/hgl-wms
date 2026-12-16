@@ -153,9 +153,11 @@ BEGIN
 
   -- Match the complete multiset of this unit's request lines, including duplicates.
   IF EXISTS (
-    (SELECT product_id, requested_quantity
-       FROM public.transfer_line_items
-      WHERE transfer_request_id = p_transfer_request_id AND destination_unit_id = v_actor.unit_id
+    (SELECT ili.product_id, ili.quantity_issued
+       FROM public.issuance_line_items ili
+       JOIN public.issuances i ON i.id = ili.issuance_id
+      WHERE i.transfer_request_id = p_transfer_request_id
+        AND ili.destination_unit_id = v_actor.unit_id
      EXCEPT ALL
      SELECT product_id, issued_quantity FROM jsonb_to_recordset(p_items)
        AS x(product_id uuid, issued_quantity integer))
@@ -163,11 +165,13 @@ BEGIN
     (SELECT product_id, issued_quantity FROM jsonb_to_recordset(p_items)
        AS x(product_id uuid, issued_quantity integer)
      EXCEPT ALL
-     SELECT product_id, requested_quantity
-       FROM public.transfer_line_items
-      WHERE transfer_request_id = p_transfer_request_id AND destination_unit_id = v_actor.unit_id)
+     SELECT ili.product_id, ili.quantity_issued
+       FROM public.issuance_line_items ili
+       JOIN public.issuances i ON i.id = ili.issuance_id
+      WHERE i.transfer_request_id = p_transfer_request_id
+        AND ili.destination_unit_id = v_actor.unit_id)
   ) THEN
-    RAISE EXCEPTION 'submit_grn_atomic: line items do not match your unit''s transfer lines';
+    RAISE EXCEPTION 'submit_grn_atomic: line items do not match your unit''s issued quantities';
   END IF;
 
   INSERT INTO public.grns (
@@ -224,12 +228,15 @@ BEGIN
          SELECT 1 FROM public.grns g
           WHERE g.transfer_request_id = p_transfer_request_id
             AND g.unit_id = tli.destination_unit_id
+            AND g.approval_status <> 'REJECTED'
        )
   ) THEN
     v_status := 'PARTIALLY_RECEIVED';
   ELSIF EXISTS (
     SELECT 1 FROM public.grns
-     WHERE transfer_request_id = p_transfer_request_id AND has_variance
+     WHERE transfer_request_id = p_transfer_request_id
+       AND has_variance
+       AND approval_status <> 'REJECTED'
   ) THEN
     v_status := 'COMPLETED_WITH_VARIANCE';
   ELSE
@@ -276,6 +283,10 @@ DECLARE
   v_grn record;
   v_transfer_sbu uuid;
   v_status text;
+  v_transfer_status text;
+  v_total_units integer;
+  v_received_units integer;
+  v_has_active_variance boolean;
 BEGIN
   IF p_action IS NULL OR p_action NOT IN ('approve', 'reject') THEN
     RAISE EXCEPTION 'decide_grn_approval_atomic: action must be approve or reject';
@@ -301,7 +312,8 @@ BEGIN
 
   SELECT sbu_id INTO v_transfer_sbu
     FROM public.transfer_requests
-   WHERE id = v_grn.transfer_request_id;
+   WHERE id = v_grn.transfer_request_id
+   FOR UPDATE;
   IF v_actor.sbu_id IS NULL OR v_actor.sbu_id IS DISTINCT FROM v_transfer_sbu THEN
     RAISE EXCEPTION 'decide_grn_approval_atomic: forbidden SBU';
   END IF;
@@ -317,6 +329,33 @@ BEGIN
          approval_notes = NULLIF(btrim(p_notes), ''),
          updated_at = now()
    WHERE id = p_grn_id;
+
+  IF p_action = 'reject' THEN
+    SELECT count(DISTINCT destination_unit_id)
+      INTO v_total_units
+      FROM public.transfer_line_items
+     WHERE transfer_request_id = v_grn.transfer_request_id;
+
+    SELECT count(DISTINCT unit_id), COALESCE(bool_or(has_variance), false)
+      INTO v_received_units, v_has_active_variance
+      FROM public.grns
+     WHERE transfer_request_id = v_grn.transfer_request_id
+       AND approval_status <> 'REJECTED';
+
+    IF v_received_units = 0 THEN
+      v_transfer_status := 'ISSUED';
+    ELSIF v_received_units < v_total_units THEN
+      v_transfer_status := 'PARTIALLY_RECEIVED';
+    ELSIF v_has_active_variance THEN
+      v_transfer_status := 'COMPLETED_WITH_VARIANCE';
+    ELSE
+      v_transfer_status := 'COMPLETED';
+    END IF;
+
+    UPDATE public.transfer_requests
+       SET status = v_transfer_status, updated_at = now()
+     WHERE id = v_grn.transfer_request_id;
+  END IF;
 
   RETURN jsonb_build_object(
     'grn_id', p_grn_id,

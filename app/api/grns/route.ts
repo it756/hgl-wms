@@ -130,6 +130,9 @@ export async function POST(req: Request) {
         .eq("sbu_id", transfer.sbu_id);
       if (managersError) throw managersError;
 
+      if (!managers?.length) {
+        console.error("No active BU_MANAGER found for GRN SBU", transfer.sbu_id);
+      }
       const message = await buildGrnNotificationMessage({
         grnId: result.grn_id,
         headline: "A new goods receipt is awaiting BU Manager approval",
@@ -155,38 +158,42 @@ export async function POST(req: Request) {
     }
 
     if (result.has_variance) {
-      const notes = typeof condition_notes === "string" ? condition_notes : undefined;
-      const message = await buildGrnNotificationMessage({
-        grnId: result.grn_id,
-        headline: "A goods receipt reported a variance against the issued quantity",
-        actorId: user.id,
-        actorLabel: "Received by",
-        notes,
-      });
-      await createNotification({
-        related_entity_id: transfer_request_id,
-        type: "grn_variance",
-        message,
-        user_role: "WAREHOUSE_MANAGER",
-        dispatchChannels: true,
-        actionUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"}/warehouse/queue`,
-      });
-      if (result.proposal_id) {
-        const proposalMessage = await buildTransferNotificationMessage({
-          transferId: transfer_request_id,
-          headline: "Variance proposal auto-raised from receipt — pending Finance review",
+      try {
+        const notes = typeof condition_notes === "string" ? condition_notes : undefined;
+        const message = await buildGrnNotificationMessage({
+          grnId: result.grn_id,
+          headline: "A goods receipt reported a variance against the issued quantity",
           actorId: user.id,
           actorLabel: "Received by",
           notes,
         });
         await createNotification({
-          related_entity_id: result.proposal_id,
-          type: "variance_proposal_submitted",
-          message: proposalMessage,
-          user_role: "FINANCE_MANAGER",
+          related_entity_id: transfer_request_id,
+          type: "grn_variance",
+          message,
+          user_role: "WAREHOUSE_MANAGER",
           dispatchChannels: true,
-          actionUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"}/finance/queue`,
+          actionUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"}/warehouse/queue`,
         });
+        if (result.proposal_id) {
+          const proposalMessage = await buildTransferNotificationMessage({
+            transferId: transfer_request_id,
+            headline: "Variance proposal auto-raised from receipt — pending Finance review",
+            actorId: user.id,
+            actorLabel: "Received by",
+            notes,
+          });
+          await createNotification({
+            related_entity_id: result.proposal_id,
+            type: "variance_proposal_submitted",
+            message: proposalMessage,
+            user_role: "FINANCE_MANAGER",
+            dispatchChannels: true,
+            actionUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"}/finance/queue`,
+          });
+        }
+      } catch (notificationError) {
+        console.error("Failed to notify about GRN variance:", notificationError);
       }
     }
     return NextResponse.json(

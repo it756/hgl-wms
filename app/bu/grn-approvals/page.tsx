@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import PageHeader from "@/components/PageHeader";
 
@@ -44,9 +44,11 @@ export default function GrnApprovalsPage() {
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(true);
   const [photosLoading, setPhotosLoading] = useState(false);
+  const [photoLoadFailed, setPhotoLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const photoRequestId = useRef<string | null>(null);
 
   async function loadQueue() {
     const token = localStorage.getItem("access_token");
@@ -83,8 +85,10 @@ export default function GrnApprovalsPage() {
   }, []);
 
   async function inspect(grn: ApprovalGrn) {
+    photoRequestId.current = grn.id;
     setSelected(grn);
     setDocuments([]);
+    setPhotoLoadFailed(false);
     setNotes("");
     setError(null);
     setSuccess(null);
@@ -97,18 +101,32 @@ export default function GrnApprovalsPage() {
       );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load GRN photos");
+      if (photoRequestId.current !== grn.id) return;
       setDocuments(
         (data as GrnDocument[]).filter((document) => document.document_label === "Parcel photo"),
       );
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : "Could not load GRN photos");
+      if (photoRequestId.current === grn.id) {
+        setPhotoLoadFailed(true);
+        setError(cause instanceof Error ? cause.message : "Could not load GRN photos");
+      }
     } finally {
-      setPhotosLoading(false);
+      if (photoRequestId.current === grn.id) setPhotosLoading(false);
     }
   }
 
   async function decide(action: "approve" | "reject") {
     if (!selected) return;
+    if (
+      action === "approve" &&
+      (photosLoading ||
+        photoLoadFailed ||
+        documents.length === 0 ||
+        documents.some((document) => !document.url))
+    ) {
+      setError("Load the GRN parcel photos before approving this receipt.");
+      return;
+    }
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -129,6 +147,7 @@ export default function GrnApprovalsPage() {
           ? "GRN approved. Received quantities now count toward station stock."
           : "GRN rejected. Station stock is unchanged; Unit Staff can submit a corrected GRN.",
       );
+      photoRequestId.current = null;
       setSelected(null);
       setDocuments([]);
       await loadQueue();
@@ -321,7 +340,13 @@ export default function GrnApprovalsPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={
+                    saving ||
+                    photosLoading ||
+                    photoLoadFailed ||
+                    documents.length === 0 ||
+                    documents.some((document) => !document.url)
+                  }
                   onClick={() => void decide("approve")}
                   className="rounded-lg bg-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
                 >
