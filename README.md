@@ -14,6 +14,8 @@ A Next.js 16 web application for managing inter-SBU goods transfers, warehouse i
 | `UNIT_STAFF`        | Receive goods and submit GRNs against issued transfers                            |
 | `FINANCE_MANAGER`   | Approve/reject high-value transfer requests and supplier GRNs                     |
 
+Unit Staff must take one or two parcel photos with the device camera before a GRN or a return request can be submitted. Photos cannot be picked from files or the gallery. The camera needs HTTPS (or `localhost`) and browser camera permission, and the database needs migrations `026_required_parcel_photos.sql` and `027_documents_storage_read_policy.sql`.
+
 ---
 
 ## Tech Stack

@@ -1,7 +1,45 @@
--- Migration: 024_atomic_core_workflows.sql
+-- Migration: 047_atomic_core_workflows.sql
 -- Purpose: Move multi-step inventory workflows behind transaction-safe RPCs.
 
 BEGIN;
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+      FROM (VALUES
+        ('024', 'enable_missing_rls'),
+        ('025', 'fix_increment_stock_after_grn'),
+        ('026', 'rls_policies_for_gap_tables'),
+        ('027', 'sbu_finance_threshold'),
+        ('028', 'reapply_increment_stock_after_grn'),
+        ('029', 'license_management'),
+        ('030', 'staff_requests'),
+        ('031', 'repair_staff_requests'),
+        ('032', 'pr_printed_at'),
+        ('033', 'reimplement_expiry_tracking'),
+        ('034', 'repair_create_supplier_grn_atomic'),
+        ('035', 'product_price_history'),
+        ('036', 'unit_stock_view'),
+        ('037', 'fix_price_history_conflict_target'),
+        ('038', 'unit_stock_from_grn_receipts'),
+        ('039', 'purchase_request_documents'),
+        ('040', 'user_role_assignments'),
+        ('041', 'multi_destination_transfers'),
+        ('042', 'unit_stock_multi_destination'),
+        ('043', 'unit_sales'),
+        ('044', 'process_issuance_multi_destination'),
+        ('045', 'reload_postgrest_schema_cache'),
+        ('046', 'paginated_sbu_catalogue')
+      ) AS expected(version, name)
+      LEFT JOIN supabase_migrations.schema_migrations AS applied
+        ON applied.version = expected.version
+     WHERE applied.name IS DISTINCT FROM expected.name
+  ) THEN
+    RAISE EXCEPTION 'Migration history differs from the reconciled 024-046 sequence; review this database before applying migration 047';
+  END IF;
+END;
+$$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Transfer request create: header + line items in one transaction.
@@ -137,11 +175,13 @@ BEGIN
       transfer_request_id,
       product_id,
       requested_quantity,
+      destination_unit_id,
       created_at
     ) VALUES (
       v_transfer_id,
       v_line.product_id,
       v_line.requested_quantity,
+      p_requesting_unit_id,
       now()
     );
   END LOOP;
@@ -494,144 +534,8 @@ END;
 $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- Supplier GRN create/update and Finance decision.
+-- Supplier GRN update and Finance decision.
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE OR REPLACE FUNCTION public.create_supplier_grn_atomic(
-  p_actor_id                    uuid,
-  p_reference_number            text,
-  p_supplier_name               text,
-  p_supplier_invoice_reference  text,
-  p_invoice_amount              numeric,
-  p_date_received               date,
-  p_sbu_id                      uuid,
-  p_items                       jsonb
-) RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_actor       RECORD;
-  v_item        RECORD;
-  v_grn_id      uuid;
-  v_has_variance boolean := false;
-BEGIN
-  IF p_reference_number IS NULL OR btrim(p_reference_number) = '' THEN
-    RAISE EXCEPTION 'create_supplier_grn_atomic: reference_number is required';
-  END IF;
-
-  IF p_supplier_name IS NULL OR btrim(p_supplier_name) = '' THEN
-    RAISE EXCEPTION 'create_supplier_grn_atomic: supplier_name is required';
-  END IF;
-
-  IF p_items IS NULL OR jsonb_typeof(p_items) <> 'array' OR jsonb_array_length(p_items) = 0 THEN
-    RAISE EXCEPTION 'create_supplier_grn_atomic: at least one line item is required';
-  END IF;
-
-  SELECT id, role, is_active
-    INTO v_actor
-    FROM public.profiles
-   WHERE id = p_actor_id
-   FOR SHARE;
-
-  IF NOT FOUND OR COALESCE(v_actor.is_active, false) IS FALSE THEN
-    RAISE EXCEPTION 'create_supplier_grn_atomic: active actor profile not found';
-  END IF;
-
-  IF v_actor.role NOT IN ('WAREHOUSE_MANAGER', 'ADMIN') THEN
-    RAISE EXCEPTION 'create_supplier_grn_atomic: forbidden role %', v_actor.role;
-  END IF;
-
-  IF p_sbu_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.sbus WHERE id = p_sbu_id) THEN
-    RAISE EXCEPTION 'create_supplier_grn_atomic: SBU not found';
-  END IF;
-
-  FOR v_item IN
-    SELECT * FROM jsonb_to_recordset(p_items)
-      AS x(product_id uuid, quantity_received integer, quantity_expected integer, unit_cost numeric, expiry_date date)
-  LOOP
-    IF v_item.product_id IS NULL OR v_item.quantity_received IS NULL OR v_item.quantity_received < 1 THEN
-      RAISE EXCEPTION 'create_supplier_grn_atomic: each item needs product_id and quantity_received > 0';
-    END IF;
-
-    IF v_item.quantity_expected IS NOT NULL AND v_item.quantity_expected IS DISTINCT FROM v_item.quantity_received THEN
-      v_has_variance := true;
-    END IF;
-
-    IF NOT EXISTS (SELECT 1 FROM public.products WHERE id = v_item.product_id) THEN
-      RAISE EXCEPTION 'create_supplier_grn_atomic: product not found %', v_item.product_id;
-    END IF;
-  END LOOP;
-
-  INSERT INTO public.supplier_grns (
-    reference_number,
-    supplier_name,
-    supplier_invoice_reference,
-    invoice_amount,
-    received_by,
-    date_received,
-    status,
-    sbu_id,
-    created_at,
-    updated_at
-  ) VALUES (
-    p_reference_number,
-    btrim(p_supplier_name),
-    p_supplier_invoice_reference,
-    p_invoice_amount,
-    p_actor_id,
-    COALESCE(p_date_received, CURRENT_DATE),
-    'AWAITING_FINANCE_APPROVAL',
-    p_sbu_id,
-    now(),
-    now()
-  )
-  RETURNING id INTO v_grn_id;
-
-  FOR v_item IN
-    SELECT * FROM jsonb_to_recordset(p_items)
-      AS x(product_id uuid, quantity_received integer, quantity_expected integer, unit_cost numeric, expiry_date date)
-  LOOP
-    INSERT INTO public.supplier_grn_line_items (
-      supplier_grn_id,
-      product_id,
-      quantity_received,
-      unit_cost,
-      expiry_date,
-      created_at
-    ) VALUES (
-      v_grn_id,
-      v_item.product_id,
-      v_item.quantity_received,
-      v_item.unit_cost,
-      v_item.expiry_date,
-      now()
-    );
-  END LOOP;
-
-  INSERT INTO public.audit_logs(entity_type, entity_id, action, performed_by, new_value, created_at)
-  VALUES (
-    'supplier_grn',
-    v_grn_id::text,
-    'create',
-    p_actor_id,
-    jsonb_build_object(
-      'reference_number', p_reference_number,
-      'status', 'AWAITING_FINANCE_APPROVAL',
-      'supplier_name', p_supplier_name,
-      'has_packing_variance', v_has_variance
-    ),
-    now()
-  );
-
-  RETURN jsonb_build_object(
-    'id', v_grn_id,
-    'reference_number', p_reference_number,
-    'has_packing_variance', v_has_variance
-  );
-END;
-$$;
-
 CREATE OR REPLACE FUNCTION public.update_supplier_grn_atomic(
   p_grn_id                      uuid,
   p_actor_id                    uuid,
@@ -817,6 +721,11 @@ BEGIN
 
       UPDATE public.products
          SET stock_quantity = stock_quantity + v_line.quantity_received,
+             expiry_date = CASE
+               WHEN v_line.expiry_date IS NULL THEN expiry_date
+               WHEN expiry_date IS NULL THEN v_line.expiry_date
+               ELSE LEAST(expiry_date, v_line.expiry_date)
+             END,
              updated_at = now()
        WHERE id = v_line.product_id;
     END LOOP;
@@ -844,144 +753,16 @@ BEGIN
 END;
 $$;
 
--- ─────────────────────────────────────────────────────────────────────────────
--- Expiry write-off: stock decrement + expiry ledger in one transaction.
--- ─────────────────────────────────────────────────────────────────────────────
-CREATE OR REPLACE FUNCTION public.expire_product_batch_atomic(
-  p_product_id                 uuid,
-  p_actor_id                   uuid,
-  p_reference_number           text,
-  p_quantity_expired           integer,
-  p_expiry_date                date,
-  p_supplier_grn_line_item_id  uuid,
-  p_unit_cost                  numeric,
-  p_notes                      text
-) RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_actor       RECORD;
-  v_product     RECORD;
-  v_unit_cost   numeric;
-  v_ledger_id   uuid;
-  v_new_stock   integer;
-BEGIN
-  IF p_reference_number IS NULL OR btrim(p_reference_number) = '' THEN
-    RAISE EXCEPTION 'expire_product_batch_atomic: reference_number is required';
-  END IF;
-
-  IF p_quantity_expired IS NULL OR p_quantity_expired <= 0 THEN
-    RAISE EXCEPTION 'expire_product_batch_atomic: quantity_expired must be positive';
-  END IF;
-
-  SELECT id, role, is_active
-    INTO v_actor
-    FROM public.profiles
-   WHERE id = p_actor_id
-   FOR SHARE;
-
-  IF NOT FOUND OR COALESCE(v_actor.is_active, false) IS FALSE THEN
-    RAISE EXCEPTION 'expire_product_batch_atomic: active actor profile not found';
-  END IF;
-
-  IF v_actor.role NOT IN ('WAREHOUSE_MANAGER', 'ADMIN') THEN
-    RAISE EXCEPTION 'expire_product_batch_atomic: forbidden role %', v_actor.role;
-  END IF;
-
-  SELECT id, name, sku, stock_quantity, unit_cost
-    INTO v_product
-    FROM public.products
-   WHERE id = p_product_id
-   FOR UPDATE;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'expire_product_batch_atomic: product not found';
-  END IF;
-
-  IF v_product.stock_quantity < p_quantity_expired THEN
-    RAISE EXCEPTION 'expire_product_batch_atomic: insufficient stock (available: %, requested: %)',
-      v_product.stock_quantity, p_quantity_expired;
-  END IF;
-
-  v_unit_cost := COALESCE(p_unit_cost, v_product.unit_cost, 0);
-  v_new_stock := v_product.stock_quantity - p_quantity_expired;
-
-  UPDATE public.products
-     SET stock_quantity = v_new_stock,
-         updated_at = now()
-   WHERE id = p_product_id;
-
-  INSERT INTO public.expiry_ledger (
-    reference_number,
-    product_id,
-    supplier_grn_line_item_id,
-    quantity_expired,
-    expiry_date,
-    unit_cost_at_expiry,
-    value_expired,
-    currency,
-    expired_by,
-    notes,
-    created_at
-  ) VALUES (
-    p_reference_number,
-    p_product_id,
-    p_supplier_grn_line_item_id,
-    p_quantity_expired,
-    p_expiry_date,
-    v_unit_cost,
-    p_quantity_expired * v_unit_cost,
-    'ZMW',
-    p_actor_id,
-    p_notes,
-    now()
-  )
-  RETURNING id INTO v_ledger_id;
-
-  INSERT INTO public.audit_logs(entity_type, entity_id, action, performed_by, previous_value, new_value, created_at)
-  VALUES (
-    'expiry_ledger',
-    v_ledger_id::text,
-    'create',
-    p_actor_id,
-    jsonb_build_object('stock_quantity', v_product.stock_quantity),
-    jsonb_build_object(
-      'reference_number', p_reference_number,
-      'product_id', p_product_id,
-      'quantity_expired', p_quantity_expired,
-      'stock_quantity', v_new_stock,
-      'unit_cost_at_expiry', v_unit_cost
-    ),
-    now()
-  );
-
-  RETURN jsonb_build_object(
-    'expiry_ledger_id', v_ledger_id,
-    'reference_number', p_reference_number,
-    'quantity_expired', p_quantity_expired,
-    'new_stock_quantity', v_new_stock,
-    'product_name', v_product.name,
-    'product_sku', v_product.sku
-  );
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.create_transfer_request_atomic(uuid, text, uuid, date, text, numeric, jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.submit_grn_atomic(uuid, uuid, date, text, jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.create_return_request_atomic(uuid, text, uuid, text, text, jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.create_supplier_grn_atomic(uuid, text, text, text, numeric, date, uuid, jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.update_supplier_grn_atomic(uuid, uuid, text, text, numeric, date, uuid, jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.decide_supplier_grn_atomic(uuid, uuid, text, text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.expire_product_batch_atomic(uuid, uuid, text, integer, date, uuid, numeric, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.create_transfer_request_atomic(uuid, text, uuid, date, text, numeric, jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.submit_grn_atomic(uuid, uuid, date, text, jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.create_return_request_atomic(uuid, text, uuid, text, text, jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.update_supplier_grn_atomic(uuid, uuid, text, text, numeric, date, uuid, jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.decide_supplier_grn_atomic(uuid, uuid, text, text) FROM PUBLIC, anon, authenticated;
 
 GRANT EXECUTE ON FUNCTION public.create_transfer_request_atomic(uuid, text, uuid, date, text, numeric, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.submit_grn_atomic(uuid, uuid, date, text, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.create_return_request_atomic(uuid, text, uuid, text, text, jsonb) TO service_role;
-GRANT EXECUTE ON FUNCTION public.create_supplier_grn_atomic(uuid, text, text, text, numeric, date, uuid, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.update_supplier_grn_atomic(uuid, uuid, text, text, numeric, date, uuid, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.decide_supplier_grn_atomic(uuid, uuid, text, text) TO service_role;
-GRANT EXECUTE ON FUNCTION public.expire_product_batch_atomic(uuid, uuid, text, integer, date, uuid, numeric, text) TO service_role;
 
 COMMIT;

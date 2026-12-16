@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin, getUserFromAuthHeader } from "../../../lib/supabaseServer";
+import { DOCUMENTS_BUCKET } from "../../../lib/documents";
+import { isParcelPhotoLabel } from "../../../lib/parcelPhotos";
+import { canAccessTransaction, isUuid } from "../../../lib/services/documentAccess";
 
-const BUCKET = "hgl-wms";
+const BUCKET = DOCUMENTS_BUCKET;
 
 const VALID_TYPES = [
   "transfer_request",
@@ -45,6 +48,16 @@ export async function POST(req: Request) {
     if (!transactionId) {
       return NextResponse.json({ error: "transaction_id is required" }, { status: 400 });
     }
+    if (!isUuid(transactionId)) {
+      return NextResponse.json({ error: "Invalid transaction_id" }, { status: 400 });
+    }
+    // Parcel photos are only recorded by the GRN / return submission itself.
+    if (isParcelPhotoLabel(documentLabel)) {
+      return NextResponse.json(
+        { error: "This label is reserved for camera-captured parcel photos" },
+        { status: 400 },
+      );
+    }
 
     const allowedMime = ["application/pdf", "image/jpeg", "image/png"];
     if (!allowedMime.includes(file.type)) {
@@ -52,6 +65,10 @@ export async function POST(req: Request) {
         { error: "Only PDF, JPEG and PNG files are accepted" },
         { status: 415 },
       );
+    }
+
+    if (!(await canAccessTransaction(user.id, transactionType, transactionId))) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const storagePath = `${transactionType}/${transactionId}/${crypto.randomUUID()}.${ext(file.type)}`;
@@ -127,6 +144,13 @@ export async function GET(req: Request) {
     }
     if (!transactionId) {
       return NextResponse.json({ error: "transaction_id is required" }, { status: 400 });
+    }
+    if (!isUuid(transactionId)) {
+      return NextResponse.json({ error: "Invalid transaction_id" }, { status: 400 });
+    }
+
+    if (!(await canAccessTransaction(user.id, transactionType, transactionId))) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const { data: docs, error } = await supabaseAdmin

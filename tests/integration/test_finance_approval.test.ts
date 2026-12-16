@@ -50,6 +50,7 @@ function makeChain(result: unknown) {
   c.update = vi.fn(self);
   c.eq = vi.fn(self);
   c.in = vi.fn(self);
+  c.gte = vi.fn(self);
   c.order = vi.fn(self);
   c.range = vi.fn(self);
   c.single = vi.fn(() => Promise.resolve(result));
@@ -59,6 +60,49 @@ function makeChain(result: unknown) {
 }
 
 const FM_USER = { id: "fin-user-001", user_metadata: { role: "FINANCE_MANAGER" } };
+
+describe("Finance approval queue — parcel photos", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetUser.mockResolvedValue(FM_USER);
+  });
+
+  it("includes each destination receipt on its variance proposal", async () => {
+    const grns = [{ id: "grn-1", unit_id: "unit-1" }, { id: "grn-2", unit_id: "unit-2" }];
+    const proposals = makeChain({
+      data: [{ id: "proposal-1", proposed_by: null, transfer_requests: { id: "tr-1", grns } }],
+      error: null,
+    });
+    mockFrom.mockImplementation((table: string) =>
+      table === "variance_proposals" ? proposals : makeChain({ data: [], error: null, count: 0 }),
+    );
+
+    const { GET } = await import("../../app/api/finance/approvals/route");
+    const res = await GET(new Request("http://localhost/api/finance/approvals"));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(proposals.select).toHaveBeenCalledWith(expect.stringMatching(/grns\s*\(\s*id,\s*unit_id\s*\)/));
+    expect(body.variance_proposals[0].transfer_requests.grns).toEqual(grns);
+  });
+
+  it("reports an error instead of hiding proposals when the query fails", async () => {
+    mockFrom.mockImplementation((table: string) =>
+      table === "variance_proposals"
+        ? makeChain({ data: null, error: { message: "query failed" } })
+        : makeChain({ data: [], error: null, count: 0 }),
+    );
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { GET } = await import("../../app/api/finance/approvals/route");
+      const res = await GET(new Request("http://localhost/api/finance/approvals"));
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "Failed to load variance proposals" });
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
 
 describe("Finance Approval — transfer_request", () => {
   beforeEach(() => {

@@ -601,7 +601,7 @@ export async function GET(req: Request) {
       .from("variance_proposals")
       .select(
         `id, proposal_notes, proposed_by, created_at, updated_at,
-         transfer_requests ( id, reference_number, sbu_id ),
+         transfer_requests ( id, reference_number, sbu_id, grns ( id, unit_id ) ),
          variance_proposal_lines (
            id, product_id, variance_quantity,
            recommended_resolution, finance_decision, finance_decision_notes,
@@ -649,6 +649,11 @@ export async function GET(req: Request) {
       .in("action", ["finance_reject", "variance_proposal_rejected"])
       .gte("created_at", todayStart.toISOString()),
   ]);
+
+  if (proposalsResult.error) {
+    console.error("Failed to load variance proposals:", proposalsResult.error);
+    return NextResponse.json({ error: "Failed to load variance proposals" }, { status: 500 });
+  }
 
   // Enrich transfer requests with requester full_name from profiles
   const transfers = (transfersResult.data ?? []) as RequesterRow[];

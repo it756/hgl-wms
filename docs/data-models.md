@@ -1,6 +1,6 @@
 # Data Models — hgl-wms
 
-Schema source of truth: `supabase/migrations/*.sql` (29 files, `000_initial_schema.sql` → `028_license_management.sql`). TypeScript mirrors: `lib/models/*.ts`.
+Schema source of truth: `supabase/migrations/*.sql` (`000_initial_schema.sql` → `050_documents_storage_read_policy.sql`). TypeScript mirrors: `lib/models/*.ts`.
 
 ## Core entities
 
@@ -8,7 +8,7 @@ Everything hangs off Supabase Auth's `auth.users` via `public.profiles`.
 
 | Entity                                                                      | Purpose                                                                                                                                                                             |
 | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `profiles`                                                                  | Extends `auth.users`. `role` (ADMIN/BU_MANAGER/WAREHOUSE_MANAGER/UNIT_STAFF/FINANCE_MANAGER), `sbu_id`, `unit_id`, plus license fields (`028`).                                     |
+| `profiles`                                                                  | Extends `auth.users`. `role` (ADMIN/BU_MANAGER/WAREHOUSE_MANAGER/UNIT_STAFF/FINANCE_MANAGER), `sbu_id`, `unit_id`, plus license fields (`029`).                                     |
 | `sbus` / `sbu_units`                                                        | Strategic Business Units and their sub-departments (`007`) — units are where staff/transfer requests originate.                                                                     |
 | `products`                                                                  | Warehouse catalogue: `stock_quantity`, `low_stock_threshold`, `unit_cost`, `warehouse_location` (`011`), `expiry_date` (`013`).                                                     |
 | `transfer_requests` + `transfer_line_items`                                 | Core SBU→warehouse stock request. `status`, dual approval columns (BU Manager + Finance), `requires_finance_approval`, `estimated_value`.                                           |
@@ -26,7 +26,7 @@ Everything hangs off Supabase Auth's `auth.users` via `public.profiles`.
 | `intra_warehouse_transfers` (`016`, Finance-gated from `022`)               | Single-step stock ownership reassignment between SBUs, bypassing the full transfer-request lifecycle.                                                                               |
 | `transaction_documents` (`008`)                                             | Polymorphic file attachment table (Supabase Storage), keyed by `(transaction_type, transaction_id)`.                                                                                |
 | `notifications` / `audit_logs`                                              | In-app notifications; immutable audit trail (`previous_value`/`new_value` JSONB).                                                                                                   |
-| `license_audit_log` (`028`)                                                 | History of staff license ASSIGNED/UPDATED/REVOKED, paired with `profiles.licensed`/`license_type`/`license_expires_at`.                                                             |
+| `license_audit_log` (`029`)                                                 | History of staff license ASSIGNED/UPDATED/REVOKED, paired with `profiles.licensed`/`license_type`/`license_expires_at`.                                                             |
 | `sbu_stock`                                                                 | **A view, not a table** — iteratively redefined `019`→`022`: issued − returned, then + supplier-GRN-seeded stock, then SKU-prefix-tagged stock, then intra-transfer movements.      |
 | `app_settings` / `sbu_settings` / `sbus.finance_approval_threshold` (`027`) | Global vs. per-SBU configurable Finance approval thresholds.                                                                                                                        |
 
@@ -49,7 +49,7 @@ Postgres RPCs (called via Supabase `.rpc()`), row-locking (`FOR UPDATE`), raise 
 - `increment_stock_after_grn` (`003`, bugfixed in `025` for correct table refs + idempotency)
 - `process_variance_disposition` (`012`)
 - `process_intra_transfer` (`016`)
-- `create_transfer_request_atomic` and related RPCs (`024_atomic_core_workflows.sql`) — `SECURITY DEFINER` wrappers for multi-table writes
+- `create_transfer_request_atomic` and related RPCs (`047_atomic_core_workflows.sql`) — `SECURITY DEFINER` wrappers for multi-table writes
 
 ## Row-Level Security
 
@@ -57,4 +57,4 @@ Enabled repo-wide, but the app always connects via the service-role key (bypasse
 
 ## Migration history (chronological)
 
-Base schema (`000`) → atomic stock RPCs (`001`–`004`) → returns workflow (`005`) → unit-staff request/BU-approval flow (`006`) → formalized SBU units (`007`) → file attachments (`008`) → variance-proposal reconciliation + damage ledger (`009`) → damage recall tracking (`010`) → warehouse bin locations (`011`) → simpler variance disposition/stock-loss ledger (`012`) → expiry dates + WhatsApp notifications (`013`) → Finance gate on returns (`014`) → expiry write-off ledger (`015`) → intra-warehouse transfers (`016`) → direct damage write-offs (`017`) → bugfix (`018`) → `sbu_stock` view introduced and refined (`019`–`022`, incl. Finance approval on intra-transfers at `022`) → purchase request/procurement workflow (`023`) → atomic core-workflow RPCs + RLS gap-closing (`024` ×2) → GRN RPC bugfix (`025`) → RLS policies for gap tables (`026`) → per-SBU finance threshold (`027`) → license management (`028`).
+Base schema (`000`) → stock RPCs, returns and inventory workflows (`001`–`023`) → RLS gap-closing (`024`, `026`) and supplier GRN fixes (`025`, `028`) → SBU finance threshold (`027`) → license and staff management (`029`–`032`) → expiry, stock, pricing and role updates (`033`–`040`) → multi-destination transfers, sales and catalogue (`041`–`046`) → atomic workflows, per-unit GRNs and required parcel photos (`047`–`049`) → document storage read policy (`050`).

@@ -678,6 +678,26 @@ export default function FinanceQueuePage() {
                             </div>
                           )}
 
+                          {(tr?.grns ?? []).map((grn: { id: string }) => (
+                            <div key={grn.id} className="flex flex-col gap-1.5">
+                              <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
+                                <Paperclip className="w-3 h-3" /> Parcel Photos &amp; GRN Documents
+                              </h4>
+                              <DocumentUpload
+                                transactionType="grn"
+                                transactionId={grn.id}
+                                canDelete={false}
+                                readOnly
+                                showImagePreviews
+                                token={
+                                  typeof window !== "undefined"
+                                    ? (localStorage.getItem("access_token") ?? "")
+                                    : ""
+                                }
+                              />
+                            </div>
+                          ))}
+
                           {/* Per-line resolution table */}
                           <HScrollArea
                             className="rounded-xl border border-slate-100"

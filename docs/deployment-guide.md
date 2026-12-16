@@ -19,6 +19,20 @@ Four GitHub Actions workflows govern promotion, none of which currently perform 
 
 `dev → staging → QA → prod`, enforced by `promotion-guard.yml`. This matches the remote branches present in the repo (`dev`, `staging`, `QA`, `prod`).
 
+## Supabase migration reconciliation
+
+The repository's historical versions `024`–`028` match the linked production
+history; the atomic workflow and parcel-photo changes are pending as
+`047`–`050`. Migration `047` checks the recorded names of versions `024`–`046`
+and refuses a different history. This does not establish that other databases
+have the same schema or migration contents.
+
+Before deploying to any environment, back it up and compare its full migration
+history and schema with the repository. Test the pending migrations and receipt
+and return flows in a representative staging database. Do not repair migration
+records, use `--include-all`, or apply to production without reviewing the
+specific environment and obtaining approval.
+
 ## Environment configuration
 
 Set via `.env.local` locally; presumably set as Railway environment variables in each deploy environment (not verifiable from this repo — no environment-specific config files are committed):
