@@ -4,6 +4,58 @@
  */
 
 export interface paths {
+    "/grns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Submits a Unit Staff receipt with required parcel photos in one atomic database transaction. The new GRN is pending BU Manager approval and does not yet count toward unit_stock. */
+        post: operations["submitGrnForApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/grns/available": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Returns eligible transfers for the authenticated Unit Staff member's unit, including a retry after final rejection. */
+        get: operations["listTransfersAvailableForGrn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bu/grn-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Lists pending GRNs for the authenticated BU_MANAGER's profile SBU. Parcel photos are loaded through GET /documents, which returns same-SBU-authorized signed URLs. */
+        get: operations["listPendingSbuGrnApprovals"];
+        put?: never;
+        /** @description Approves or finally rejects a pending GRN in the BU Manager's SBU. Decisions are atomic and stale actions return a conflict. Rejected GRNs remain excluded from unit_stock. */
+        post: operations["decideSbuGrnApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/bu/catalogue": {
         parameters: {
             query?: never;
@@ -73,6 +125,96 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        GrnSubmissionResponse: {
+            /** Format: uuid */
+            grnId: string;
+            /** @constant */
+            status: "PENDING_APPROVAL";
+            transferStatus: string;
+            retryAfterRejection: boolean;
+        };
+        AvailableGrnTransfer: {
+            /** Format: uuid */
+            id: string;
+            status: string;
+            retry_after_rejection: boolean;
+            transfer_line_items: {
+                [key: string]: unknown;
+            }[];
+        } & {
+            [key: string]: unknown;
+        };
+        GrnApprovalDecision: {
+            /** Format: uuid */
+            grn_id: string;
+            /** @enum {string} */
+            action: "approve" | "reject";
+            notes?: string;
+        };
+        GrnApprovalDecisionResponse: {
+            /** Format: uuid */
+            grn_id: string;
+            /** @enum {string} */
+            status: "APPROVED" | "REJECTED";
+            /** Format: uuid */
+            approved_by?: string;
+            approval_notes?: string | null;
+        };
+        GrnApproval: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            transfer_request_id: string;
+            /** Format: uuid */
+            received_by: string;
+            /** Format: date */
+            date_received: string;
+            condition_notes?: string | null;
+            has_variance?: boolean;
+            /** @constant */
+            approval_status: "PENDING_APPROVAL";
+            /** Format: date-time */
+            created_at?: string;
+            transfer_requests: {
+                /** Format: uuid */
+                id: string;
+                reference_number: string;
+                /** Format: uuid */
+                sbu_id: string;
+                sbus?: components["schemas"]["SbuSummary"];
+                sbu_units?: components["schemas"]["UnitSummary"];
+            };
+            grn_line_items: components["schemas"]["GrnApprovalLine"][];
+        };
+        GrnApprovalLine: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            product_id: string;
+            issued_quantity: number;
+            quantity_received: number;
+            variance_notes?: string | null;
+            products?: components["schemas"]["GrnProductSummary"];
+        };
+        GrnProductSummary: {
+            /** Format: uuid */
+            id?: string;
+            name?: string;
+            sku?: string;
+            unit_of_measure?: string;
+        } | null;
+        SbuSummary: {
+            /** Format: uuid */
+            id?: string;
+            name?: string;
+            code?: string;
+        } | null;
+        UnitSummary: {
+            /** Format: uuid */
+            id?: string;
+            name?: string;
+            code?: string;
+        } | null;
         CatalogueProduct: {
             /** Format: uuid */
             id: string;
@@ -139,6 +281,245 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    submitGrnForApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** @description JSON-encoded transfer_request_id, date_received, condition_notes, and item quantities / variance notes. */
+                    payload: string;
+                    photos: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description GRN submitted for BU Manager approval */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrnSubmissionResponse"];
+                };
+            };
+            /** @description Invalid receipt payload or parcel photos */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only Unit Staff may submit a GRN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unit already has an active GRN or the transfer is ineligible */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unit Staff profile has no assigned unit */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Submission failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listTransfersAvailableForGrn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Transfers awaiting a receipt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailableGrnTransfer"][];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only Unit Staff may submit a GRN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unit Staff profile has no assigned unit */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transfer retrieval failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listPendingSbuGrnApprovals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending GRNs scoped to the manager's SBU */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrnApproval"][];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Only BU Managers may review GRNs */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Manager profile has no SBU assignment */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Approval queue retrieval failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    decideSbuGrnApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrnApprovalDecision"];
+            };
+        };
+        responses: {
+            /** @description Recorded decision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrnApprovalDecisionResponse"];
+                };
+            };
+            /** @description Invalid decision request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description GRN belongs to another SBU or caller is not a BU Manager */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description GRN not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description GRN is no longer pending approval */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Manager profile has no SBU assignment */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Decision failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     searchSbuCatalogue: {
         parameters: {
             query?: {
