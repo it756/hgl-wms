@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PageHeader from "@/components/PageHeader";
 import { Table } from "@/components/Table";
 import { useCurrency } from "@/lib/hooks/useCurrency";
+import type { InventoryPage, InventorySummary } from "@/lib/inventoryDashboard";
 import {
   Package,
   Search,
@@ -37,6 +38,9 @@ const PRIVILEGED_ROLES = ["ADMIN", "WAREHOUSE_MANAGER", "FINANCE_MANAGER"];
 
 export default function SbuStockPage() {
   const [items, setItems] = useState<SbuStockItem[]>([]);
+  const [summary, setSummary] = useState<InventorySummary | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const requestId = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -58,9 +62,6 @@ export default function SbuStockPage() {
     typeof window !== "undefined" ? (localStorage.getItem("access_token") ?? "") : "";
   const userRole = () =>
     typeof window !== "undefined" ? (localStorage.getItem("user_role") ?? "") : "";
-  const storedSbuId = () =>
-    typeof window !== "undefined" ? (localStorage.getItem("user_sbu_id") ?? "") : "";
-
   const isPrivileged = PRIVILEGED_ROLES.includes(userRole());
 
   // Privileged roles: fetch all SBUs for the dropdown
@@ -80,46 +81,58 @@ export default function SbuStockPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPrivileged]);
 
-  async function load(sbuOverride?: string) {
+  async function load(cursor?: string) {
+    const request = ++requestId.current;
+    if (!cursor) {
+      setItems([]);
+      setSummary(null);
+      setNextCursor(null);
+    }
     setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams();
       if (search) params.set("search", search);
-      const sbuId = sbuOverride ?? selectedSbuId ?? storedSbuId();
-      if (sbuId) params.set("sbu_id", sbuId);
-      const res = await fetch(`/api/bu/stock?${params.toString()}`, {
+      if (selectedSbuId) params.set("sbu_id", selectedSbuId);
+      if (cursor) params.set("cursor", cursor);
+      const res = await fetch(`/api/bu/stock/dashboard?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token()}` },
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load stock");
-      setItems(data as SbuStockItem[]);
-    } catch (e: any) {
-      setError(e.message);
+      if (request !== requestId.current) return;
+      const page: InventoryPage<SbuStockItem, InventorySummary> = data;
+      setItems((current) => (cursor ? [...current, ...page.items] : page.items));
+      setSummary(page.summary);
+      setNextCursor(page.nextCursor);
+    } catch (e: unknown) {
+      if (request === requestId.current) {
+        setError(e instanceof Error ? e.message : "Could not load stock.");
+      }
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   }
 
-  // Load stock once selectedSbuId is set (or immediately for non-privileged)
   useEffect(() => {
-    if (isPrivileged && !selectedSbuId) return; // wait for SBU list
-    load();
+    if (isPrivileged && !selectedSbuId) return;
+    const requests = requestId;
+    const timer = setTimeout(() => load(), search ? 250 : 0);
+    return () => {
+      clearTimeout(timer);
+      requests.current++;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSbuId]);
+  }, [selectedSbuId, search]);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (i) => i.product_name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q),
-    );
-  }, [items, search]);
-
-  const totalValue = useMemo(
-    () => filtered.reduce((sum, i) => sum + (i.unit_cost ?? 0) * i.quantity, 0),
-    [filtered],
-  );
+  function clearStockView() {
+    requestId.current++;
+    setItems([]);
+    setSummary(null);
+    setNextCursor(null);
+    setError(null);
+    setLoading(true);
+  }
 
   const isBuManager = userRole() === "BU_MANAGER";
 
@@ -172,6 +185,7 @@ export default function SbuStockPage() {
           <select
             value={selectedSbuId}
             onChange={(e) => {
+              clearStockView();
               setSelectedSbuId(e.target.value);
             }}
             className="w-full max-w-xs border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold bg-white focus:outline-none focus:ring-1 focus:ring-primary"
@@ -193,7 +207,10 @@ export default function SbuStockPage() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              clearStockView();
+              setSearch(e.target.value);
+            }}
             placeholder="Search by product name or SKU…"
             className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-lg text-xs bg-white"
           />
@@ -312,42 +329,45 @@ export default function SbuStockPage() {
         <div className="flex items-center gap-2 bg-rose-50 border border-rose-100 text-rose-700 px-4 py-2.5 rounded-lg text-xs">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           {error}
+          <button onClick={() => load()} className="underline">
+            Retry
+          </button>
         </div>
       )}
 
       {/* Summary card */}
-      {!loading && filtered.length > 0 && (
+      {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           <div className="bg-white border border-slate-200 rounded-xl p-4">
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               Total SKUs
             </p>
-            <p className="text-2xl font-extrabold text-slate-800 mt-1">{filtered.length}</p>
+            <p className="text-2xl font-extrabold text-slate-800 mt-1">{summary.count}</p>
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-4">
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               Total Units
             </p>
             <p className="text-2xl font-extrabold text-slate-800 mt-1">
-              {filtered.reduce((s, i) => s + i.quantity, 0).toLocaleString()}
+              {summary.quantity.toLocaleString()}
             </p>
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-4 col-span-2 sm:col-span-1">
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               Estimated Value
             </p>
-            <p className="text-2xl font-extrabold text-slate-800 mt-1">{fmt(totalValue)}</p>
+            <p className="text-2xl font-extrabold text-slate-800 mt-1">{fmt(summary.value)}</p>
           </div>
         </div>
       )}
 
       {/* Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        {loading ? (
+        {loading && items.length === 0 ? (
           <div className="flex items-center justify-center py-16">
             <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-primary" />
           </div>
-        ) : filtered.length === 0 ? (
+        ) : error && items.length === 0 ? null : items.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-slate-400 gap-3">
             <Package className="w-10 h-10 opacity-30" />
             <p className="text-sm font-medium">
@@ -355,8 +375,8 @@ export default function SbuStockPage() {
             </p>
             {!search && (
               <p className="text-xs text-slate-400 max-w-xs text-center">
-                Stock appears here once your unit receives goods by submitting a GRN for an
-                issued transfer request.
+                Stock appears here once your unit receives goods by submitting a GRN for an issued
+                transfer request.
               </p>
             )}
           </div>
@@ -374,7 +394,7 @@ export default function SbuStockPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.map((item) => (
+              {items.map((item) => (
                 <tr
                   key={`${item.sbu_id}-${item.product_id}`}
                   className="hover:bg-slate-50 transition-colors"
@@ -385,6 +405,17 @@ export default function SbuStockPage() {
                       <span className="ml-2 text-[9px] font-bold bg-slate-100 text-slate-400 px-1.5 py-0.5 rounded uppercase">
                         Inactive
                       </span>
+                    )}
+                    {nextCursor && (
+                      <div className="flex justify-center p-4">
+                        <button
+                          onClick={() => load(nextCursor)}
+                          disabled={loading}
+                          className="px-4 py-2 border border-slate-200 rounded-lg text-xs font-semibold disabled:opacity-50"
+                        >
+                          {loading ? "Loading…" : "Load more"}
+                        </button>
+                      </div>
                     )}
                   </td>
                   <td className="px-4 py-3 text-slate-500 font-mono">{item.sku}</td>

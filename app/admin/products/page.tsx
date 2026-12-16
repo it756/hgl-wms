@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PageHeader from "@/components/PageHeader";
 import DamageWriteOffModal from "@/components/DamageWriteOffModal";
@@ -8,6 +8,7 @@ import IconButton from "@/components/IconButton";
 import HScrollArea from "@/components/HScrollArea";
 import { Table, TableHead, Th, Tr, Td } from "@/components/Table";
 import { useCurrency } from "@/lib/hooks/useCurrency";
+import type { CatalogueSummary, InventoryPage } from "@/lib/inventoryDashboard";
 import {
   Package,
   Plus,
@@ -48,6 +49,10 @@ interface Product {
 export default function ProductsPage() {
   const router = useRouter();
   const [products, setProducts] = useState<Product[]>([]);
+  const [summary, setSummary] = useState<CatalogueSummary | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const requestId = useRef(0);
+  const appliedSearch = useRef("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -128,23 +133,37 @@ export default function ProductsPage() {
 
   const token = () => localStorage.getItem("access_token") ?? "";
 
-  async function load() {
+  async function load(cursor?: string) {
+    const request = ++requestId.current;
+    if (!cursor) {
+      appliedSearch.current = search;
+      setProducts([]);
+      setSummary(null);
+      setNextCursor(null);
+    }
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ active_only: "false" });
-      if (search) params.set("search", search);
+      const params = new URLSearchParams();
+      if (appliedSearch.current) params.set("search", appliedSearch.current);
       if (sbuFilter) params.set("sbu_id", sbuFilter);
-      const res = await fetch(`/api/admin/products?${params.toString()}`, {
+      if (cursor) params.set("cursor", cursor);
+      const res = await fetch(`/api/admin/products/dashboard?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token()}` },
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      setProducts(data);
-    } catch (e: any) {
-      setError(e.message);
+      if (request !== requestId.current) return;
+      const page: InventoryPage<Product, CatalogueSummary> = data;
+      setProducts((current) => (cursor ? [...current, ...page.items] : page.items));
+      setSummary(page.summary);
+      setNextCursor(page.nextCursor);
+    } catch (e: unknown) {
+      if (request === requestId.current) {
+        setError(e instanceof Error ? e.message : "Could not load catalogue.");
+      }
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   }
 
@@ -167,10 +186,11 @@ export default function ProductsPage() {
       }
     }
     loadSbus();
-    load();
   }, []);
 
   useEffect(() => {
+    const role = localStorage.getItem("user_role") ?? "";
+    if (role === "BU_MANAGER" || role === "UNIT_STAFF") return;
     load();
   }, [sbuFilter]);
 
@@ -252,9 +272,6 @@ export default function ProductsPage() {
   const lowStock = (p: Product) => p.stock_quantity <= p.low_stock_threshold;
 
   // Compute product stats
-  const totalQty = products.reduce((sum, p) => sum + p.stock_quantity, 0);
-  const totalValue = products.reduce((sum, p) => sum + p.stock_quantity * (p.unit_cost || 0), 0);
-  const lowStockCount = products.filter(lowStock).length;
   const { currency, rate, fetching: rateFetching, rateError, toggleCurrency, fmt } = useCurrency();
 
   return (
@@ -315,7 +332,7 @@ export default function ProductsPage() {
             </span>
             <div className="flex items-baseline justify-between mt-1">
               <span className="text-3xl font-extrabold text-[#1E293B] font-mono">
-                {String(products.length).padStart(2, "0")}
+                {summary ? String(summary.count).padStart(2, "0") : "—"}
               </span>
               <span className="text-[10px] text-[#005c55] bg-[#E6F4F1] border border-teal-150 rounded-full px-1.5 py-0.5 font-bold uppercase">
                 Ready
@@ -328,7 +345,7 @@ export default function ProductsPage() {
             </span>
             <div className="flex items-baseline justify-between mt-1">
               <span className="text-3xl font-extrabold text-slate-800 font-mono">
-                {totalQty.toLocaleString()}
+                {summary ? summary.quantity.toLocaleString() : "—"}
               </span>
               <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wide">
                 Units
@@ -341,7 +358,7 @@ export default function ProductsPage() {
             </span>
             <div className="flex items-baseline justify-between mt-1">
               <span className="text-3xl font-extrabold text-amber-600 font-mono">
-                {String(lowStockCount).padStart(2, "0")}
+                {summary ? String(summary.lowStockCount).padStart(2, "0") : "—"}
               </span>
               <span className="text-[10px] text-amber-700 bg-amber-55/60 border border-amber-100 rounded-full px-1.5 py-0.5 font-bold uppercase">
                 Low Stock
@@ -354,7 +371,7 @@ export default function ProductsPage() {
             </span>
             <div className="flex items-baseline justify-between mt-1">
               <span className="text-2xl font-extrabold text-[#0D9488] font-mono">
-                {fmt(totalValue)}
+                {summary ? fmt(summary.value) : "—"}
               </span>
               <span className="text-[10px] text-teal-600 font-bold uppercase tracking-wide">
                 Valued
@@ -517,7 +534,7 @@ export default function ProductsPage() {
                 </div>
               )}
               <button
-                onClick={load}
+                onClick={() => load()}
                 className="px-3 py-1.5 border border-slate-200 hover:bg-slate-50 text-slate-600 text-[11px] font-bold rounded-lg cursor-pointer transition-all"
               >
                 Search
@@ -538,20 +555,28 @@ export default function ProductsPage() {
               {sbuFilter ? (
                 <span>
                   {sbus.find((s) => s.id === sbuFilter)?.code ?? "SBU"} —{" "}
-                  {products.filter((p) => p.is_active).length} ACTIVE SKUs
+                  {summary?.activeCount ?? "—"} ACTIVE SKUs
                 </span>
               ) : (
-                <span>ACTIVE SKUs: {products.filter((p) => p.is_active).length}</span>
+                <span>ACTIVE SKUs: {summary?.activeCount ?? "—"}</span>
               )}
             </div>
           </div>
 
-          {loading ? (
+          {error && (
+            <div role="alert" className="p-4 text-xs font-semibold text-rose-700">
+              {error}{" "}
+              <button onClick={() => load()} className="underline">
+                Retry
+              </button>
+            </div>
+          )}
+          {loading && products.length === 0 ? (
             <div className="py-16 flex flex-col items-center justify-center text-slate-400 gap-2">
               <span className="animate-spin rounded-full h-8 w-8 border-t-2 border-[#005c55]"></span>
               <p className="text-xs font-bold font-mono">RETRIEVING PRODUCT REGISTER...</p>
             </div>
-          ) : products.length === 0 ? (
+          ) : error && products.length === 0 ? null : products.length === 0 ? (
             <div className="py-16 text-center text-slate-400 font-semibold text-xs font-mono uppercase">
               {sbuFilter
                 ? `No products found for ${sbus.find((s) => s.id === sbuFilter)?.name ?? "this SBU"}.`
@@ -671,6 +696,15 @@ export default function ProductsPage() {
                 </tbody>
               </Table>
             </HScrollArea>
+          )}
+          {nextCursor && (
+            <button
+              onClick={() => load(nextCursor)}
+              disabled={loading}
+              className="self-center m-4 px-4 py-2 border border-slate-200 rounded-lg text-xs font-bold disabled:opacity-50"
+            >
+              {loading ? "Loading…" : "Load more"}
+            </button>
           )}
         </div>
       </div>

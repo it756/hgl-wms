@@ -84,6 +84,27 @@ try {
     );
     console.log(`${database}: passed, including migration reapplication.`);
   }
+  const dashboardDatabase = "inventory_dashboard";
+  docker(["exec", container, "createdb", "-U", "postgres", dashboardDatabase]);
+  const dashboardArgs = [
+    "exec",
+    "-i",
+    container,
+    "psql",
+    "-U",
+    "postgres",
+    "-d",
+    dashboardDatabase,
+    "-v",
+    "ON_ERROR_STOP=1",
+  ];
+  for (const file of [
+    join("tests", "sql", "inventory-dashboard-fixture.sql"),
+    join("supabase", "migrations", "052_inventory_dashboard_pagination.sql"),
+    join("tests", "sql", "inventory-dashboard-assertions.sql"),
+  ]) {
+    console.log(docker(dashboardArgs, readFileSync(join(process.cwd(), file), "utf8")).trim());
+  }
   console.log("Catalogue PostgreSQL regression tests passed.");
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

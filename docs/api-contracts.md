@@ -78,13 +78,36 @@ while building; schedule the migration in a suitable deployment window.
 After deployment, sign in as the affected manager and search for an EJBL SKU
 outside the first catalogue page. Verify selection, unit/cost autofill, editing
 an existing request, and selection of a zero-stock product for procurement.
-The separate `/api/bu/stock` endpoint is unchanged by this catalogue fix.
+The separate `/api/bu/stock` endpoint retains its existing array response.
 
 `npm run test:catalogue:sql` runs the migration and executable SQL assertions
 in a disposable PostgreSQL 17 Docker container with synthetic fixtures, no
 published ports, and no production credentials. Docker must be running; the
 Supabase PostgreSQL image is downloaded if it is not already cached. The
 fixture tests catalogue membership, not the stock view's quantity calculation.
+
+## Inventory dashboard pagination
+
+The corporate catalogue and My Stock screens use
+`GET /api/admin/products/dashboard` and `GET /api/bu/stock/dashboard`.
+These endpoints return `{ items, summary, nextCursor }`: `summary` covers
+every row matching the current search and scope, and `items` contains at most
+50 rows. A non-null `nextCursor` loads the next page; cursors are bound to
+the search and effective SBU or unit. Search or scope changes start a new
+list. Values are calculated in ZMW before client-side currency conversion.
+The corporate summary also includes `activeCount` and `lowStockCount`.
+
+BU managers and unit staff are restricted to their authenticated SBU or unit;
+privileged users can select an SBU or unit. Stock membership, including
+zero-quantity rows, is unchanged. The existing `/api/admin/products` and
+`/api/bu/stock` array contracts remain available to their other consumers.
+Pages are not a frozen snapshot across requests; refresh after stock changes.
+
+Apply `supabase/migrations/052_inventory_dashboard_pagination.sql` before
+deploying the updated endpoints and pages. The migration adds read-only,
+service-role-only RPCs and does not change stock data. The application reports
+a retrieval error if the migration is missing. `npm run test:catalogue:sql`
+also exercises these dashboard queries in its disposable PostgreSQL fixture.
 
 ## External (tokenized, non-login) API
 
