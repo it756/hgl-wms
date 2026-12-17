@@ -23,10 +23,12 @@ interface IssuedTransfer {
   id: string;
   reference_number: string;
   sbu_id: string;
+  retry_after_rejection?: boolean;
   issuance_id?: string;
   transfer_line_items: {
     product_id: string;
     requested_quantity: number;
+    issued_quantity: number;
     product_name?: string;
     sku?: string;
   }[];
@@ -46,6 +48,8 @@ interface GRNHistoryRecord {
   transfer_request_id: string;
   date_received: string;
   condition_notes: string | null;
+  approval_status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
+  approval_notes: string | null;
   has_variance: boolean;
   created_at: string;
   transfer_requests: {
@@ -57,6 +61,7 @@ interface GRNHistoryRecord {
     id: string;
     issued_quantity: number;
     quantity_received: number;
+    variance_notes: string | null;
     products: { name: string; sku: string; unit_of_measure: string } | null;
   }[];
 }
@@ -120,7 +125,7 @@ export default function SubmitGRNPage() {
         product_id: l.product_id,
         product_name: l.product_name || `Product Code ${l.product_id}`,
         sku: l.sku || `SKU-${l.product_id}`,
-        issued_quantity: l.requested_quantity,
+        issued_quantity: l.issued_quantity,
         quantity_received: "",
         variance_notes: "",
       })),
@@ -179,7 +184,7 @@ export default function SubmitGRNPage() {
       if (!res.ok) throw new Error(data.error || "GRN submission failed");
       const grnId: string | null = data?.grnId ?? null;
       setSuccess(
-        `GRN submitted. Transfer is now marked as ${data.status?.replace(/_/g, " ") ?? "completed"}.`,
+        "GRN submitted for BU Manager approval. Station stock will update after approval.",
       );
       if (grnId) {
         setSubmittedGrn({
@@ -208,7 +213,7 @@ export default function SubmitGRNPage() {
       {/* Header */}
       <PageHeader
         title="Receive Goods Received Note (GRN)"
-        description="Verify quantities, record physical conditions, note variances on inbound transfers, and update available stock."
+        description="Verify quantities, record physical conditions and variances, then submit for BU Manager review. Station stock updates only after approval."
       />
 
       <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
@@ -241,7 +246,7 @@ export default function SubmitGRNPage() {
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-5 py-4 text-sm flex items-start gap-3 shadow-sm animate-fadeIn duration-150">
           <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
           <div>
-            <p className="font-extrabold text-slate-900 leading-normal">Verification Complete</p>
+            <p className="font-extrabold text-slate-900 leading-normal">GRN Submitted</p>
             <p className="text-slate-650 font-medium text-xs mt-0.5">{success}</p>
           </div>
         </div>
@@ -301,7 +306,7 @@ export default function SubmitGRNPage() {
           <div className="bg-white rounded-xl border border-slate-200 p-12 text-center shadow-xs">
             <p className="text-[#1E293B] font-extrabold text-base">No GRNs Submitted Yet</p>
             <p className="text-slate-450 text-xs mt-1 max-w-sm mx-auto">
-              Completed goods receipt notes will stay here after submission.
+              Submitted receipts and their approval status will stay here for reference.
             </p>
           </div>
         ) : (
@@ -326,12 +331,14 @@ export default function SubmitGRNPage() {
                     </div>
                     <span
                       className={`w-fit rounded-full border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
-                        grn.has_variance
-                          ? "border-amber-200 bg-amber-50 text-amber-700"
-                          : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        grn.approval_status === "REJECTED"
+                          ? "border-rose-200 bg-rose-50 text-rose-700"
+                          : grn.approval_status === "PENDING_APPROVAL"
+                            ? "border-amber-200 bg-amber-50 text-amber-700"
+                            : "border-emerald-200 bg-emerald-50 text-emerald-700"
                       }`}
                     >
-                      {grn.has_variance ? "Variance Reported" : "Completed"}
+                      {grn.approval_status.replace(/_/g, " ")}
                     </span>
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -352,12 +359,22 @@ export default function SubmitGRNPage() {
                           Issued {line.issued_quantity}, received {line.quantity_received}{" "}
                           {line.products?.unit_of_measure ?? "units"}
                         </p>
+                        {line.variance_notes && (
+                          <p className="mt-1 text-amber-700">
+                            Variance note: {line.variance_notes}
+                          </p>
+                        )}
                       </div>
                     ))}
                   </div>
                   {grn.condition_notes && (
                     <p className="text-xs font-medium text-slate-500">
                       Notes: {grn.condition_notes}
+                    </p>
+                  )}
+                  {grn.approval_notes && (
+                    <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                      BU Manager notes: {grn.approval_notes}
                     </p>
                   )}
                 </div>
@@ -403,7 +420,7 @@ export default function SubmitGRNPage() {
                         {t.reference_number}
                       </span>
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 uppercase tracking-widest leading-none">
-                        In-Transit
+                        {t.retry_after_rejection ? "Corrected GRN" : "In-Transit"}
                       </span>
                     </div>
 
@@ -466,18 +483,7 @@ export default function SubmitGRNPage() {
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100">
-                          {/* <div>
-                              <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1 leading-none">
-                                Issued Qty
-                              </label>
-                              <input
-                                type="number"
-                                value={item.issued_quantity}
-                                readOnly
-                                className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs bg-slate-100 font-mono text-slate-550 font-bold leading-normal"
-                              />
-                            </div> */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100">
                           <div>
                             <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1 leading-none">
                               Received Qty
@@ -496,20 +502,18 @@ export default function SubmitGRNPage() {
                               className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-mono text-slate-800 font-extrabold focus:border-primary focus:outline-hidden leading-normal"
                             />
                           </div>
-                          {/* <div>
-                              <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1 leading-none">
-                                Variance Notes
-                              </label>
-                              <input
-                                type="text"
-                                value={item.variance_notes ?? ""}
-                                onChange={(e) =>
-                                  updateGRNItem(idx, "variance_notes", e.target.value)
-                                }
-                                className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-700 font-semibold focus:border-primary focus:outline-hidden leading-normal"
-                                placeholder="e.g. Broken packaging, -5 count"
-                              />
-                            </div> */}
+                          <div>
+                            <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1 leading-none">
+                              Variance / Condition Note
+                            </label>
+                            <input
+                              type="text"
+                              value={item.variance_notes ?? ""}
+                              onChange={(e) => updateGRNItem(idx, "variance_notes", e.target.value)}
+                              className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-700 font-semibold focus:border-primary focus:outline-hidden leading-normal"
+                              placeholder="e.g. damaged packaging or short count"
+                            />
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -572,11 +576,13 @@ export default function SubmitGRNPage() {
                   <div className="flex flex-col gap-2 pt-4 border-t border-slate-100">
                     <button
                       onClick={submitGRN}
-                      disabled={submitting || !canVerifyGRN || parcelPhotos.length < PARCEL_PHOTO_MIN}
+                      disabled={
+                        submitting || !canVerifyGRN || parcelPhotos.length < PARCEL_PHOTO_MIN
+                      }
                       className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-black rounded-lg transition shadow-xs uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <CheckCircle className="w-4 h-4" />
-                      {submitting ? "Verifying..." : "Verify & Complete GRN"}
+                      {submitting ? "Submitting..." : "Submit for Approval"}
                     </button>
                     {parcelPhotos.length < PARCEL_PHOTO_MIN && (
                       <p className="text-[11px] text-amber-700 font-semibold leading-normal">

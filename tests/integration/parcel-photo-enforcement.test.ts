@@ -4,9 +4,25 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mockFrom = vi.fn();
 const mockRpc = vi.fn();
 const mockGetUser = vi.fn();
+const mockCreateNotification = vi.fn();
+const mockBuildGrnNotificationMessage = vi.fn();
+const mockBuildTransferNotificationMessage = vi.fn();
 const mockUpload = vi.fn();
 const mockRemove = vi.fn();
 const mockStorageFrom = vi.fn(() => ({ upload: mockUpload, remove: mockRemove }));
+
+interface TestChain {
+  select: (...args: unknown[]) => TestChain;
+  order: (...args: unknown[]) => TestChain;
+  eq: (...args: unknown[]) => TestChain;
+  in: (...args: unknown[]) => TestChain;
+  single: (...args: unknown[]) => TestChain;
+  maybeSingle: (...args: unknown[]) => TestChain;
+  insert: (...args: unknown[]) => TestChain;
+  update: (...args: unknown[]) => TestChain;
+  not: (...args: unknown[]) => TestChain;
+  then: (resolve: (value: { data: unknown; error: unknown }) => unknown) => Promise<unknown>;
+}
 
 vi.mock("../../lib/supabaseServer", () => ({
   supabaseAdmin: {
@@ -17,6 +33,34 @@ vi.mock("../../lib/supabaseServer", () => ({
   },
   getUserFromAuthHeader: mockGetUser,
 }));
+vi.mock("../../lib/services/notificationService", () => ({
+  createNotification: mockCreateNotification,
+}));
+vi.mock("../../lib/notifications/messages", () => ({
+  buildGrnNotificationMessage: mockBuildGrnNotificationMessage,
+  buildTransferNotificationMessage: mockBuildTransferNotificationMessage,
+}));
+
+function makeChain(data: unknown, error: unknown = null) {
+  const result = { data, error };
+  const chain = {} as TestChain;
+  const methods = [
+    "select",
+    "order",
+    "eq",
+    "in",
+    "single",
+    "maybeSingle",
+    "insert",
+    "update",
+    "not",
+  ] as const;
+  for (const method of methods) {
+    chain[method] = vi.fn(() => chain);
+  }
+  chain.then = (resolve: (value: typeof result) => void) => Promise.resolve(result).then(resolve);
+  return chain;
+}
 
 const UNIT_STAFF = {
   id: "unit-user-001",
@@ -50,6 +94,14 @@ describe("parcel photo enforcement", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetUser.mockResolvedValue(UNIT_STAFF);
+    mockCreateNotification.mockResolvedValue({});
+    mockBuildGrnNotificationMessage.mockResolvedValue("GRN notification");
+    mockBuildTransferNotificationMessage.mockResolvedValue("Variance notification");
+    mockFrom.mockImplementation((table: string) => {
+      if (table === "transfer_requests") return makeChain({ sbu_id: "sbu-001" });
+      if (table === "profiles") return makeChain([{ id: "manager-001" }]);
+      return makeChain([]);
+    });
     mockUpload.mockResolvedValue({ error: null });
     mockRemove.mockResolvedValue({ error: null });
   });
@@ -111,7 +163,14 @@ describe("parcel photo enforcement", () => {
 
   it("uploads the photos and submits the GRN together with their metadata", async () => {
     mockRpc.mockResolvedValue({
-      data: { grn_id: "grn-001", status: "COMPLETED", has_variance: false, proposal_id: null },
+      data: {
+        grn_id: "grn-001",
+        status: "PENDING_APPROVAL",
+        transfer_status: "COMPLETED",
+        has_variance: false,
+        proposal_id: null,
+        retry_after_rejection: false,
+      },
       error: null,
       status: 200,
     });
@@ -120,7 +179,12 @@ describe("parcel photo enforcement", () => {
     const res = await POST(submission("/api/grns", GRN_PAYLOAD, [jpeg(), jpeg()]));
 
     expect(res.status).toBe(201);
-    expect(await res.json()).toEqual({ grnId: "grn-001", status: "COMPLETED" });
+    expect(await res.json()).toEqual({
+      grnId: "grn-001",
+      status: "PENDING_APPROVAL",
+      transferStatus: "COMPLETED",
+      retryAfterRejection: false,
+    });
     expect(mockStorageFrom).toHaveBeenCalledWith("hgl-wms");
     expect(mockUpload).toHaveBeenCalledTimes(2);
     expect(mockRemove).not.toHaveBeenCalled();
@@ -137,15 +201,24 @@ describe("parcel photo enforcement", () => {
         mime_type: "image/jpeg",
       })),
     });
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user_id: "manager-001",
+        type: "grn_pending_bu_approval",
+        related_entity_id: "grn-001",
+      }),
+    );
   });
 
   it("returns a partial receipt status while other destination units are outstanding", async () => {
     mockRpc.mockResolvedValue({
       data: {
         grn_id: "grn-001",
-        status: "PARTIALLY_RECEIVED",
+        status: "PENDING_APPROVAL",
+        transfer_status: "PARTIALLY_RECEIVED",
         has_variance: false,
         proposal_id: null,
+        retry_after_rejection: false,
       },
       error: null,
       status: 200,
@@ -155,10 +228,44 @@ describe("parcel photo enforcement", () => {
     const res = await POST(submission("/api/grns", GRN_PAYLOAD, [jpeg()]));
 
     expect(res.status).toBe(201);
-    expect(await res.json()).toEqual({ grnId: "grn-001", status: "PARTIALLY_RECEIVED" });
+    expect(await res.json()).toEqual({
+      grnId: "grn-001",
+      status: "PENDING_APPROVAL",
+      transferStatus: "PARTIALLY_RECEIVED",
+      retryAfterRejection: false,
+    });
     expect(mockRpc).toHaveBeenCalledWith(
       "submit_grn_with_photos_atomic",
       expect.objectContaining({ p_actor_id: UNIT_STAFF.id, p_photos: expect.any(Array) }),
+    );
+  });
+
+  it("returns a pending approval state for a corrected submission after rejection", async () => {
+    mockRpc.mockResolvedValue({
+      data: {
+        grn_id: "grn-corrected",
+        status: "PENDING_APPROVAL",
+        transfer_status: "COMPLETED_WITH_VARIANCE",
+        has_variance: false,
+        proposal_id: null,
+        retry_after_rejection: true,
+      },
+      error: null,
+      status: 200,
+    });
+
+    const { POST } = await import("../../app/api/grns/route");
+    const response = await POST(submission("/api/grns", GRN_PAYLOAD, [jpeg()]));
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({
+      grnId: "grn-corrected",
+      status: "PENDING_APPROVAL",
+      retryAfterRejection: true,
+    });
+    expect(mockRpc).toHaveBeenCalledWith(
+      "submit_grn_with_photos_atomic",
+      expect.objectContaining({ p_transfer_request_id: GRN_PAYLOAD.transfer_request_id }),
     );
   });
 

@@ -31,35 +31,68 @@ export async function GET(req: Request) {
     const { data: candidates, error: candidatesError } = await supabaseAdmin
       .from("transfer_requests")
       .select(
-        "*, sbus(id, name), transfer_line_items!inner(*, products(id, name, sku, stock_quantity, unit_of_measure, warehouse_location))",
+        "*, sbus(id, name), transfer_line_items!inner(*, products(id, name, sku, stock_quantity, unit_of_measure, warehouse_location)), issuances(issuance_line_items(product_id, quantity_issued, destination_unit_id))",
       )
-      .in("status", ["ISSUED", "PARTIALLY_RECEIVED"])
+      .in("status", ["ISSUED", "PARTIALLY_RECEIVED", "COMPLETED", "COMPLETED_WITH_VARIANCE"])
       .eq("transfer_line_items.destination_unit_id", unitId)
       .order("created_at", { ascending: false });
     if (candidatesError) throw candidatesError;
 
-    // Exclude requests where this unit has already submitted its GRN.
+    // A unit may submit again only when every earlier receipt was finally rejected.
     const candidateIds = (candidates ?? []).map((t: any) => t.id);
-    let alreadySubmitted = new Set<string>();
+    let grnsByTransfer = new Map<string, string[]>();
     if (candidateIds.length > 0) {
       const { data: existingGrns, error: grnsError } = await supabaseAdmin
         .from("grns")
-        .select("transfer_request_id")
+        .select("transfer_request_id, approval_status")
         .eq("unit_id", unitId)
         .in("transfer_request_id", candidateIds);
       if (grnsError) throw grnsError;
-      alreadySubmitted = new Set((existingGrns ?? []).map((g: any) => g.transfer_request_id));
+      grnsByTransfer = new Map();
+      for (const grn of existingGrns ?? []) {
+        const statuses = grnsByTransfer.get(grn.transfer_request_id) ?? [];
+        statuses.push(grn.approval_status ?? "APPROVED");
+        grnsByTransfer.set(grn.transfer_request_id, statuses);
+      }
     }
 
     const pending = (candidates ?? [])
-      .filter((t: any) => !alreadySubmitted.has(t.id))
-      .map((t: any) => ({
-        ...t,
-        // Only expose this unit's own line items — sibling destinations are not our concern.
-        transfer_line_items: (t.transfer_line_items ?? []).filter(
-          (l: any) => l.destination_unit_id === unitId,
-        ),
-      }));
+      .filter((t: any) => {
+        const statuses = grnsByTransfer.get(t.id) ?? [];
+        if (statuses.length > 0) return statuses.every((status) => status === "REJECTED");
+        return ["ISSUED", "PARTIALLY_RECEIVED"].includes(t.status);
+      })
+      .map((t: any) => {
+        const issuedByProduct = new Map<string, number[]>();
+        for (const issuance of t.issuances ?? []) {
+          for (const line of issuance.issuance_line_items ?? []) {
+            if (line.destination_unit_id !== unitId) continue;
+            const quantities = issuedByProduct.get(line.product_id) ?? [];
+            quantities.push(line.quantity_issued);
+            issuedByProduct.set(line.product_id, quantities);
+          }
+        }
+
+        const unitLines = (t.transfer_line_items ?? []).filter(
+          (line: any) => line.destination_unit_id === unitId,
+        );
+        const transferLineItems = unitLines.map((line: any) => {
+          const quantities = issuedByProduct.get(line.product_id);
+          const issuedQuantity = quantities?.shift();
+          if (issuedQuantity === undefined) {
+            throw new Error(
+              `Missing issuance quantity for product ${line.product_id} in unit ${unitId}`,
+            );
+          }
+          return { ...line, issued_quantity: issuedQuantity };
+        });
+
+        return {
+          ...t,
+          retry_after_rejection: (grnsByTransfer.get(t.id) ?? []).length > 0,
+          transfer_line_items: transferLineItems,
+        };
+      });
 
     return NextResponse.json(pending);
   } catch (err: any) {

@@ -376,6 +376,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
           { href: "/requests", label: "My Transfers", icon: ArrowLeftRight },
           { href: "/requests/new", label: "New Request", icon: Plus },
           { href: "/bu/queue", label: "BU Approval Queue", icon: ClipboardList },
+          { href: "/bu/grn-approvals", label: "GRN Approvals", icon: ClipboardCheck },
           { href: "/requests/units", label: "Units & Staff", icon: Users },
           { href: "/returns/approvals", label: "Returns Approval", icon: ClipboardCheck },
           { href: "/bu/stock", label: "My Stock", icon: Layers },
