@@ -1,17 +1,44 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockFrom = vi.fn();
 const mockRpc = vi.fn();
 const mockGetUser = vi.fn();
+const mockUpload = vi.fn();
+const mockRemove = vi.fn();
 
 vi.mock("../../lib/supabaseServer", () => ({
   supabaseAdmin: {
     from: mockFrom,
     rpc: mockRpc,
+    storage: { from: () => ({ upload: mockUpload, remove: mockRemove }) },
     auth: { getUser: vi.fn(), admin: { getUserById: vi.fn() } },
   },
   getUserFromAuthHeader: mockGetUser,
 }));
+
+function returnSubmission(payload: unknown) {
+  const form = new FormData();
+  form.append("payload", JSON.stringify(payload));
+  form.append(
+    "photos",
+    new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "parcel.jpg", { type: "image/jpeg" }),
+  );
+  return new Request("http://localhost/api/return-requests", {
+    method: "POST",
+    headers: { Authorization: "Bearer token" },
+    body: form,
+  });
+}
+
+const PARCEL_PHOTOS = [
+  {
+    storage_path: expect.stringMatching(/^return_request\/parcel-photos\/.+\.jpg$/),
+    file_name: "parcel-photo-1.jpg",
+    file_size: 4,
+    mime_type: "image/jpeg",
+  },
+];
 
 function makeChain(result: unknown) {
   const chain: any = {};
@@ -50,10 +77,16 @@ const FINANCE_MANAGER = {
 describe("core-task-05-return-request-flow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUpload.mockResolvedValue({ error: null });
+    mockRemove.mockResolvedValue({ error: null });
   });
 
   it("creates a linked return request against a completed transfer", async () => {
     mockGetUser.mockResolvedValue(UNIT_STAFF);
+    mockRpc.mockResolvedValue({
+      data: { id: "rr-001", reference_number: "RTN-2026-10001" },
+      error: null,
+    });
 
     const notificationChain = makeChain({ data: { id: "n-001" }, error: null });
     const transferChain = makeChain({
@@ -78,34 +111,26 @@ describe("core-task-05-return-request-flow", () => {
 
     const { POST } = await import("../../app/api/return-requests/route");
     const res = await POST(
-      new Request("http://localhost/api/return-requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer token" },
-        body: JSON.stringify({
-          original_transfer_request_id: "tr-001",
-          reason: "Wrong item delivered",
-          notes: "Return to warehouse",
-          items: [{ product_id: "prod-001", quantity_to_return: 2 }],
-        }),
+      returnSubmission({
+        original_transfer_request_id: "tr-001",
+        reason: "Wrong item delivered",
+        notes: "Return to warehouse",
+        items: [{ product_id: "prod-001", quantity_to_return: 2 }],
       }),
     );
 
     const body = await res.json();
     expect(res.status).toBe(201);
     expect(body.reference_number).toMatch(/^RTN-\d{4}-\d{5}$/);
-    expect(returnChain.insert).toHaveBeenCalledWith([
-      expect.objectContaining({
-        original_transfer_request_id: "tr-001",
-        sbu_id: "sbu-001",
-        raised_by: "unit-user-001",
-        status: "PENDING_APPROVAL",
-        reason: "Wrong item delivered",
-        notes: "Return to warehouse",
-      }),
-    ]);
-    expect(lineItemsChain.insert).toHaveBeenCalledWith([
-      { return_request_id: "rr-001", product_id: "prod-001", quantity_to_return: 2 },
-    ]);
+    expect(mockRpc).toHaveBeenCalledWith("create_return_request_with_photos_atomic", {
+      p_actor_id: "unit-user-001",
+      p_reference_number: expect.stringMatching(/^RTN-\d{4}-\d{5}$/),
+      p_original_transfer_request_id: "tr-001",
+      p_reason: "Wrong item delivered",
+      p_notes: "Return to warehouse",
+      p_items: [{ product_id: "prod-001", quantity_to_return: 2 }],
+      p_photos: PARCEL_PHOTOS,
+    });
     expect(notificationChain.insert).toHaveBeenCalledWith([
       expect.objectContaining({
         user_role: "BU_MANAGER",
@@ -117,6 +142,10 @@ describe("core-task-05-return-request-flow", () => {
 
   it("creates an unlinked return request without requiring an original transfer", async () => {
     mockGetUser.mockResolvedValue(UNIT_STAFF);
+    mockRpc.mockResolvedValue({
+      data: { id: "rr-002", reference_number: "RTN-2026-10002" },
+      error: null,
+    });
 
     const returnChain = makeChain({
       data: { id: "rr-002", reference_number: "RTN-2026-10002" },
@@ -134,24 +163,40 @@ describe("core-task-05-return-request-flow", () => {
 
     const { POST } = await import("../../app/api/return-requests/route");
     const res = await POST(
-      new Request("http://localhost/api/return-requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer token" },
-        body: JSON.stringify({
-          reason: "Expired stock at unit",
-          items: [{ product_id: "prod-002", quantity_to_return: 1 }],
-        }),
+      returnSubmission({
+        reason: "Expired stock at unit",
+        items: [{ product_id: "prod-002", quantity_to_return: 1 }],
       }),
     );
 
     expect(res.status).toBe(201);
-    expect(mockRpc).not.toHaveBeenCalled();
-    expect(returnChain.insert).toHaveBeenCalledWith([
+    expect(mockRpc).toHaveBeenCalledWith(
+      "create_return_request_with_photos_atomic",
       expect.objectContaining({
-        original_transfer_request_id: null,
-        reason: "Expired stock at unit",
+        p_original_transfer_request_id: null,
+        p_reason: "Expired stock at unit",
+        p_photos: PARCEL_PHOTOS,
       }),
-    ]);
+    );
+  });
+
+  it("rejects a linked transfer from another SBU and removes the uploaded photo", async () => {
+    mockGetUser.mockResolvedValue(UNIT_STAFF);
+    mockRpc.mockResolvedValue({
+      data: null,
+      error: { code: "P0001", message: "transfer does not belong to actor SBU" },
+      status: 400,
+    });
+
+    const { POST } = await import("../../app/api/return-requests/route");
+    const res = await POST(returnSubmission({
+      original_transfer_request_id: "tr-001",
+      reason: "Wrong item delivered",
+      items: [{ product_id: "prod-001", quantity_to_return: 1 }],
+    }));
+
+    expect(res.status).toBe(403);
+    expect(mockRemove).toHaveBeenCalledTimes(1);
   });
 
   it("lets a BU Manager approve a pending return request", async () => {

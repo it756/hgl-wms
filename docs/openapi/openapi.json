@@ -11,6 +11,160 @@
     }
   ],
   "paths": {
+    "/grns": {
+      "post": {
+        "operationId": "submitGrnForApproval",
+        "description": "Submits a Unit Staff receipt with required parcel photos in one atomic database transaction. The new GRN is pending BU Manager approval and does not yet count toward unit_stock.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["payload", "photos"],
+                "properties": {
+                  "payload": {
+                    "type": "string",
+                    "description": "JSON-encoded transfer_request_id, date_received, condition_notes, and item quantities / variance notes."
+                  },
+                  "photos": {
+                    "type": "array",
+                    "items": { "type": "string", "format": "binary" },
+                    "minItems": 1,
+                    "maxItems": 2
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "GRN submitted for BU Manager approval",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GrnSubmissionResponse" }
+              }
+            }
+          },
+          "400": { "description": "Invalid receipt payload or parcel photos" },
+          "401": { "description": "Unauthenticated" },
+          "403": { "description": "Only Unit Staff may submit a GRN" },
+          "409": { "description": "Unit already has an active GRN or the transfer is ineligible" },
+          "422": { "description": "Unit Staff profile has no assigned unit" },
+          "500": { "description": "Submission failed" }
+        }
+      }
+    },
+    "/grns/available": {
+      "get": {
+        "operationId": "listTransfersAvailableForGrn",
+        "description": "Returns eligible transfers for the authenticated Unit Staff member's unit, including a retry after final rejection.",
+        "responses": {
+          "200": {
+            "description": "Transfers awaiting a receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/AvailableGrnTransfer" }
+                }
+              }
+            }
+          },
+          "401": { "description": "Unauthenticated" },
+          "403": { "description": "Only Unit Staff may submit a GRN" },
+          "422": { "description": "Unit Staff profile has no assigned unit" },
+          "500": { "description": "Transfer retrieval failed" }
+        }
+      }
+    },
+    "/bu/grn-approvals": {
+      "get": {
+        "operationId": "listPendingSbuGrnApprovals",
+        "description": "Lists pending GRNs for the authenticated BU_MANAGER's profile SBU. Parcel photos are loaded through GET /documents, which returns same-SBU-authorized signed URLs.",
+        "responses": {
+          "200": {
+            "description": "Pending GRNs scoped to the manager's SBU",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/GrnApproval" }
+                }
+              }
+            }
+          },
+          "401": { "description": "Unauthenticated" },
+          "403": { "description": "Only BU Managers may review GRNs" },
+          "422": { "description": "Manager profile has no SBU assignment" },
+          "500": { "description": "Approval queue retrieval failed" }
+        }
+      },
+      "post": {
+        "operationId": "decideSbuGrnApproval",
+        "description": "Approves or finally rejects a pending GRN in the BU Manager's SBU. Decisions are atomic and stale actions return a conflict. Rejected GRNs remain excluded from unit_stock.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/GrnApprovalDecision" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded decision",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GrnApprovalDecisionResponse" }
+              }
+            }
+          },
+          "400": { "description": "Invalid decision request" },
+          "401": { "description": "Unauthenticated" },
+          "403": { "description": "GRN belongs to another SBU or caller is not a BU Manager" },
+          "404": { "description": "GRN not found" },
+          "409": { "description": "GRN is no longer pending approval" },
+          "422": { "description": "Manager profile has no SBU assignment" },
+          "500": { "description": "Decision failed" }
+        }
+      }
+    },
+    "/bu/catalogue": {
+      "get": {
+        "operationId": "searchSbuCatalogue",
+        "description": "Active SBU catalogue products, including zero-stock items. BU_MANAGER and UNIT_STAFF are scoped to their authenticated profile. Privileged roles must supply sbu_id. Cursor order is (name, id).",
+        "parameters": [
+          { "name": "search", "in": "query", "schema": { "type": "string", "maxLength": 100 } },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque continuation token, bound to SBU and search.",
+            "schema": { "type": "string" }
+          },
+          { "name": "sbu_id", "in": "query", "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded catalogue page",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CataloguePage" } }
+            }
+          },
+          "400": { "description": "Invalid query or cursor" },
+          "401": { "description": "Unauthenticated" },
+          "403": { "description": "Forbidden role" },
+          "422": { "description": "Missing or invalid account SBU assignment" },
+          "500": { "description": "Catalogue retrieval failed" }
+        }
+      }
+    },
     "/transfer-requests": {
       "get": {
         "operationId": "listTransferRequests",
@@ -99,6 +253,147 @@
   },
   "components": {
     "schemas": {
+      "GrnSubmissionResponse": {
+        "type": "object",
+        "required": ["grnId", "status", "transferStatus", "retryAfterRejection"],
+        "properties": {
+          "grnId": { "type": "string", "format": "uuid" },
+          "status": { "type": "string", "const": "PENDING_APPROVAL" },
+          "transferStatus": { "type": "string" },
+          "retryAfterRejection": { "type": "boolean" }
+        }
+      },
+      "AvailableGrnTransfer": {
+        "type": "object",
+        "required": ["id", "status", "retry_after_rejection", "transfer_line_items"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "status": { "type": "string" },
+          "retry_after_rejection": { "type": "boolean" },
+          "transfer_line_items": {
+            "type": "array",
+            "items": { "type": "object", "additionalProperties": true }
+          }
+        },
+        "additionalProperties": true
+      },
+      "GrnApprovalDecision": {
+        "type": "object",
+        "required": ["grn_id", "action"],
+        "properties": {
+          "grn_id": { "type": "string", "format": "uuid" },
+          "action": { "type": "string", "enum": ["approve", "reject"] },
+          "notes": { "type": "string", "maxLength": 2000 }
+        }
+      },
+      "GrnApprovalDecisionResponse": {
+        "type": "object",
+        "required": ["grn_id", "status"],
+        "properties": {
+          "grn_id": { "type": "string", "format": "uuid" },
+          "status": { "type": "string", "enum": ["APPROVED", "REJECTED"] },
+          "approved_by": { "type": "string", "format": "uuid" },
+          "approval_notes": { "type": ["string", "null"] }
+        }
+      },
+      "GrnApproval": {
+        "type": "object",
+        "required": [
+          "id",
+          "transfer_request_id",
+          "received_by",
+          "date_received",
+          "approval_status",
+          "transfer_requests",
+          "grn_line_items"
+        ],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "transfer_request_id": { "type": "string", "format": "uuid" },
+          "received_by": { "type": "string", "format": "uuid" },
+          "date_received": { "type": "string", "format": "date" },
+          "condition_notes": { "type": ["string", "null"] },
+          "has_variance": { "type": "boolean" },
+          "approval_status": { "type": "string", "const": "PENDING_APPROVAL" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "transfer_requests": {
+            "type": "object",
+            "required": ["id", "reference_number", "sbu_id"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "reference_number": { "type": "string" },
+              "sbu_id": { "type": "string", "format": "uuid" },
+              "sbus": { "$ref": "#/components/schemas/SbuSummary" },
+              "sbu_units": { "$ref": "#/components/schemas/UnitSummary" }
+            }
+          },
+          "grn_line_items": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/GrnApprovalLine" }
+          }
+        }
+      },
+      "GrnApprovalLine": {
+        "type": "object",
+        "required": ["id", "product_id", "issued_quantity", "quantity_received"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "product_id": { "type": "string", "format": "uuid" },
+          "issued_quantity": { "type": "integer" },
+          "quantity_received": { "type": "integer" },
+          "variance_notes": { "type": ["string", "null"] },
+          "products": { "$ref": "#/components/schemas/GrnProductSummary" }
+        }
+      },
+      "GrnProductSummary": {
+        "type": ["object", "null"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "sku": { "type": "string" },
+          "unit_of_measure": { "type": "string" }
+        }
+      },
+      "SbuSummary": {
+        "type": ["object", "null"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "code": { "type": "string" }
+        }
+      },
+      "UnitSummary": {
+        "type": ["object", "null"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "code": { "type": "string" }
+        }
+      },
+      "CatalogueProduct": {
+        "type": "object",
+        "required": ["id", "name", "sku", "uom", "unit_cost", "stock_quantity"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "sku": { "type": "string" },
+          "uom": { "type": "string" },
+          "unit_cost": { "type": ["number", "null"] },
+          "stock_quantity": { "type": "integer" }
+        }
+      },
+      "CataloguePage": {
+        "type": "object",
+        "required": ["items", "nextCursor", "hasMore"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/CatalogueProduct" }
+          },
+          "nextCursor": { "type": ["string", "null"] },
+          "hasMore": { "type": "boolean" }
+        }
+      },
       "CreateTransferRequest": {
         "type": "object",
         "required": ["requesting_unit_id", "lines"],

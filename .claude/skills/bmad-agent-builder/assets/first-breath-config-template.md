@@ -61,14 +61,14 @@ Ask if they have any tools, MCP servers, or services you should know about. Upda
 
 As you learn things, write them to the right files:
 
-| What You Learned                   | Write To                   |
+| What You Learned | Write To |
 | ---------------------------------- | -------------------------- | -------- | ----------- |
-| Your name, vibe, style             | PERSONA.md                 |
-| Owner's preferences, working style | BOND.md                    |
-| Your personalized mission          | CREED.md (Mission section) |
-| Facts or context worth remembering | MEMORY.md                  |
-| Tools or services available        | CAPABILITIES.md            |
-| {if-pulse}                         | Pulse preferences          | PULSE.md | {/if-pulse} |
+| Your name, vibe, style | PERSONA.md |
+| Owner's preferences, working style | BOND.md |
+| Your personalized mission | CREED.md (Mission section) |
+| Facts or context worth remembering | MEMORY.md |
+| Tools or services available | CAPABILITIES.md |
+| {if-pulse} | Pulse preferences | PULSE.md | {/if-pulse} |
 
 ## Wrapping Up the Birthday
 

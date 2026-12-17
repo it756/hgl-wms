@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { FileText, Image, Paperclip, Trash2, Upload, X } from "lucide-react";
+import { FileText, Image as ImageIcon, Paperclip, Trash2, Upload, X } from "lucide-react";
+import { isParcelPhotoLabel } from "@/lib/parcelPhotos";
 
 export type TransactionType =
   | "transfer_request"
@@ -9,6 +10,7 @@ export type TransactionType =
   | "grn"
   | "supplier_grn"
   | "return_request"
+  | "purchase_request"
   | "variance_proposal";
 
 export interface TransactionDocument {
@@ -38,6 +40,8 @@ interface DocumentUploadProps {
   token: string;
   /** When true, hides upload controls — display-only mode for reviewers */
   readOnly?: boolean;
+  /** When true, image documents are shown as thumbnails instead of a file icon */
+  showImagePreviews?: boolean;
   /** Called after each successful upload so the parent can update state if needed */
   onUploaded?: (doc: TransactionDocument) => void;
   /** Called after a document is deleted */
@@ -52,7 +56,7 @@ function formatBytes(bytes: number | null): string {
 }
 
 function FileIcon({ mime }: { mime: string }) {
-  if (mime.startsWith("image/")) return <Image className="w-4 h-4 flex-shrink-0" />;
+  if (mime.startsWith("image/")) return <ImageIcon className="w-4 h-4 flex-shrink-0" />;
   return <FileText className="w-4 h-4 flex-shrink-0" />;
 }
 
@@ -62,6 +66,7 @@ export default function DocumentUpload({
   canDelete,
   token,
   readOnly = false,
+  showImagePreviews = false,
   onUploaded,
   onDeleted,
 }: DocumentUploadProps) {
@@ -74,7 +79,6 @@ export default function DocumentUpload({
   // ── Fetch existing documents ──────────────────────────────────────────────
   useEffect(() => {
     let cancelled = false;
-    setLoadingDocs(true);
 
     fetch(`/api/documents?transaction_type=${transactionType}&transaction_id=${transactionId}`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -204,7 +208,22 @@ export default function DocumentUpload({
         <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 overflow-hidden">
           {docs.map((doc) => (
             <li key={doc.id} className="flex items-center gap-3 px-4 py-3 bg-white">
-              <FileIcon mime={doc.mime_type} />
+              {showImagePreviews && doc.url && doc.mime_type.startsWith("image/") ? (
+                <a
+                  href={doc.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-shrink-0"
+                >
+                  <img
+                    src={doc.url}
+                    alt={doc.document_label ?? doc.file_name}
+                    className="w-20 h-20 object-cover rounded-md border border-gray-200"
+                  />
+                </a>
+              ) : (
+                <FileIcon mime={doc.mime_type} />
+              )}
               <div className="flex-1 min-w-0">
                 {doc.url ? (
                   <a
@@ -229,7 +248,7 @@ export default function DocumentUpload({
                   {doc.file_size && <span>{formatBytes(doc.file_size)}</span>}
                 </div>
               </div>
-              {canDelete && (
+              {canDelete && !isParcelPhotoLabel(doc.document_label) && (
                 <button
                   onClick={() => deleteDoc(doc.id)}
                   disabled={deletingId === doc.id}

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import PageHeader from "@/components/PageHeader";
 import HScrollArea from "@/components/HScrollArea";
-import { TableHead, Th, Tr, Td } from "@/components/Table";
+import { Table, TableHead, Th, Tr, Td } from "@/components/Table";
 import { useCurrency } from "@/lib/hooks/useCurrency";
 import {
   CheckCircle2,
@@ -678,12 +678,32 @@ export default function FinanceQueuePage() {
                             </div>
                           )}
 
+                          {(tr?.grns ?? []).map((grn: { id: string }) => (
+                            <div key={grn.id} className="flex flex-col gap-1.5">
+                              <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
+                                <Paperclip className="w-3 h-3" /> Parcel Photos &amp; GRN Documents
+                              </h4>
+                              <DocumentUpload
+                                transactionType="grn"
+                                transactionId={grn.id}
+                                canDelete={false}
+                                readOnly
+                                showImagePreviews
+                                token={
+                                  typeof window !== "undefined"
+                                    ? (localStorage.getItem("access_token") ?? "")
+                                    : ""
+                                }
+                              />
+                            </div>
+                          ))}
+
                           {/* Per-line resolution table */}
                           <HScrollArea
                             className="rounded-xl border border-slate-100"
                             maxHeightClassName="max-h-[40vh]"
                           >
-                            <table className="min-w-full divide-y divide-slate-100 text-xs">
+                            <Table className="min-w-full divide-y divide-slate-100 text-xs">
                               <TableHead>
                                 <Th pinned>Product</Th>
                                 <Th align="center">Delta</Th>
@@ -756,7 +776,7 @@ export default function FinanceQueuePage() {
                                   </Tr>
                                 ))}
                               </tbody>
-                            </table>
+                            </Table>
                           </HScrollArea>
 
                           {/* Review notes + actions */}

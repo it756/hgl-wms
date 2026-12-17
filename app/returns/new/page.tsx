@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import PageHeader from "@/components/PageHeader";
 import HScrollArea from "@/components/HScrollArea";
-import { TableHead, Th, Tr, Td } from "@/components/Table";
+import { Table, TableHead, Th, Tr, Td } from "@/components/Table";
 import {
   ArrowLeft,
   AlertCircle,
@@ -14,8 +14,11 @@ import {
   Info,
   ClipboardList,
   Paperclip,
+  Camera,
 } from "lucide-react";
 import DocumentUpload from "@/components/DocumentUpload";
+import ParcelPhotoCapture, { type CapturedParcelPhoto } from "@/components/ParcelPhotoCapture";
+import { PARCEL_PHOTO_MIN } from "@/lib/parcelPhotos";
 
 interface CompletedTransfer {
   id: string;
@@ -45,6 +48,7 @@ export default function NewReturnPage() {
   const [lineItems, setLineItems] = useState<ReturnLineItem[]>([]);
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
+  const [parcelPhotos, setParcelPhotos] = useState<CapturedParcelPhoto[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -93,6 +97,7 @@ export default function NewReturnPage() {
         quantity_to_return: 0,
       })),
     );
+    setParcelPhotos([]);
     setError(null);
     setSuccess(null);
   }
@@ -119,14 +124,18 @@ export default function NewReturnPage() {
       setError("At least one item must have a return quantity greater than 0.");
       return;
     }
+    if (parcelPhotos.length < PARCEL_PHOTO_MIN) {
+      setError("Take at least one parcel photo with the camera before submitting the return.");
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch("/api/return-requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token()}` },
-        body: JSON.stringify({
+      const form = new FormData();
+      form.append(
+        "payload",
+        JSON.stringify({
           original_transfer_request_id: selectedTransfer.id,
           reason: reason.trim(),
           notes: notes.trim() || undefined,
@@ -135,6 +144,13 @@ export default function NewReturnPage() {
             quantity_to_return: l.quantity_to_return,
           })),
         }),
+      );
+      parcelPhotos.forEach((photo) => form.append("photos", photo.file, photo.file.name));
+
+      const res = await fetch("/api/return-requests", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token()}` },
+        body: form,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Submission failed");
@@ -148,6 +164,7 @@ export default function NewReturnPage() {
       setLineItems([]);
       setReason("");
       setNotes("");
+      setParcelPhotos([]);
     } catch (err: any) {
       setError(err.message || "Submission failed. Please try again.");
     } finally {
@@ -192,7 +209,8 @@ export default function NewReturnPage() {
           </div>
           <div className="p-6">
             <p className="text-xs text-slate-500 mb-4">
-              Optionally attach a return note, photos of items, or any other supporting documents.
+              Your parcel photos are saved with this return. Optionally attach a return note or
+              any other supporting documents.
             </p>
             <DocumentUpload
               transactionType="return_request"
@@ -301,7 +319,7 @@ export default function NewReturnPage() {
               className="rounded-xl border border-slate-100"
               maxHeightClassName="max-h-[50vh]"
             >
-              <table className="min-w-full divide-y divide-slate-100 text-xs">
+              <Table className="min-w-full divide-y divide-slate-100 text-xs">
                 <TableHead>
                   <Th pinned>Product</Th>
                   <Th>SKU</Th>
@@ -335,7 +353,7 @@ export default function NewReturnPage() {
                     </Tr>
                   ))}
                 </tbody>
-              </table>
+              </Table>
             </HScrollArea>
           </div>
 
@@ -367,10 +385,25 @@ export default function NewReturnPage() {
             </div>
           </div>
 
-          <div className="flex justify-end">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-6">
+            <div className="flex items-center gap-2 mb-4">
+              <Camera className="w-5 h-5 text-primary" />
+              <h2 className="text-sm font-extrabold text-[#1E293B] uppercase tracking-wider">
+                Parcel Photos
+              </h2>
+            </div>
+            <ParcelPhotoCapture photos={parcelPhotos} onChange={setParcelPhotos} disabled={submitting} />
+          </div>
+
+          <div className="flex flex-col items-end gap-2">
+            {parcelPhotos.length < PARCEL_PHOTO_MIN && (
+              <p className="text-[11px] text-amber-700 font-semibold">
+                Take at least one parcel photo to submit this return.
+              </p>
+            )}
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || parcelPhotos.length < PARCEL_PHOTO_MIN}
               className="bg-primary text-white font-extrabold text-sm px-8 py-3 rounded-xl hover:bg-primary/90 transition disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-2"
             >
               {submitting ? (

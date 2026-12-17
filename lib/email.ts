@@ -48,7 +48,7 @@ async function recordDeadLetter(payload: any, attempts: number, lastError: any) 
     ]);
   } catch (e) {
     // Best-effort: log and continue — don't throw from the dead-letter recorder
-    // eslint-disable-next-line no-console
+     
     console.error("recordDeadLetter: failed to write audit_logs", e);
   }
 }
@@ -76,7 +76,7 @@ async function recordSentLog(payload: any, attempts: number) {
       },
     ]);
   } catch (e) {
-    // eslint-disable-next-line no-console
+     
     console.error("recordSentLog: failed to write audit_logs", e);
   }
 }
@@ -126,7 +126,7 @@ export async function sendEmail(to: string, subject: string, html: string) {
       const expDelay = Math.min(maxDelay, baseDelay * Math.pow(2, attempt));
       const delay = useJitter ? Math.floor(Math.random() * expDelay) : expDelay;
 
-      // eslint-disable-next-line no-console
+       
       console.warn(
         `sendEmail: attempt ${attempt} failed for ${to}, retrying after ${delay}ms: ${err?.message || err}`,
       );

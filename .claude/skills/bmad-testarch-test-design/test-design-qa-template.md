@@ -37,7 +37,7 @@ inputDocuments: []
 - P1 tests: ~{N} (important features, integration)
 - P2 tests: ~{N} (edge cases, regression)
 - P3 tests: ~{N} (exploratory, benchmarks)
-- **Total**: ~{N} tests (~{X}-{Y} weeks with 1 QA)
+- **Total**: ~~{N} tests (~~{X}-{Y} weeks with 1 QA)
 
 ---
 
@@ -351,9 +351,7 @@ test("@P1 @Integration data syncs correctly", async ({ apiRequest }) => {
   await apiRequest({
     method: "POST",
     path: "/api/seed",
-    body: {
-      /* test data */
-    },
+    body: {/* test data */},
   });
 
   // Validate

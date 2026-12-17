@@ -1,8 +1,18 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin, getUserFromAuthHeader } from "../../../lib/supabaseServer";
-import { writeAuditLog } from "../../../lib/services/auditService";
 import { createNotification } from "../../../lib/services/notificationService";
 import { buildReturnNotificationMessage } from "../../../lib/notifications/messages";
+import {
+  discardRejectedParcelPhotos,
+  readPhotoSubmission,
+  uploadParcelPhotos,
+  type ParcelPhotoRecord,
+} from "../../../lib/services/parcelPhotoService";
+
+interface AtomicReturnResult {
+  id: string;
+  reference_number: string;
+}
 
 function generateReturnReference(): string {
   const year = new Date().getFullYear();
@@ -10,10 +20,22 @@ function generateReturnReference(): string {
   return `RTN-${year}-${seq}`;
 }
 
+function statusForRpcError(message: string): number {
+  if (message.includes("not found")) return 404;
+  if (message.includes("forbidden") || message.includes("does not belong")) return 403;
+  if (message.includes("completed transfers")) return 409;
+  if (message.includes("required") || message.includes("at least one")) return 400;
+  return 500;
+}
+
 /**
  * POST /api/return-requests
  * Unit Staff raises a return of previously received goods back to the warehouse.
  * Requires BU Manager sign-off before the Warehouse Manager can receive and restore stock.
+ *
+ * Body: multipart/form-data
+ *   payload  JSON string: { original_transfer_request_id?, reason, notes?, items }
+ *   photos   1-2 JPEG parcel photos taken with the in-app camera (required)
  */
 export async function POST(req: Request) {
   const user = await getUserFromAuthHeader(req);
@@ -29,8 +51,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "User has no SBU assigned" }, { status: 400 });
   }
 
-  const body = await req.json();
-  const { original_transfer_request_id, reason, notes, items } = body;
+  const submission = await readPhotoSubmission(req);
+  if (!submission.ok) return NextResponse.json({ error: submission.error }, { status: 400 });
+
+  const { original_transfer_request_id, reason, notes, items } = submission.payload as any;
 
   if (!reason?.trim()) {
     return NextResponse.json({ error: "reason is required" }, { status: 400 });
@@ -47,69 +71,45 @@ export async function POST(req: Request) {
     }
   }
 
-  // If an original transfer is linked, verify it belongs to the user's SBU and is completed
-  if (original_transfer_request_id) {
-    const { data: transfer } = await supabaseAdmin
-      .from("transfer_requests")
-      .select("id, sbu_id, status")
-      .eq("id", original_transfer_request_id)
-      .single();
-
-    if (!transfer) {
-      return NextResponse.json({ error: "Transfer request not found" }, { status: 404 });
-    }
-    if (transfer.sbu_id !== sbu_id) {
-      return NextResponse.json({ error: "Transfer does not belong to your SBU" }, { status: 403 });
-    }
-    if (!["COMPLETED", "COMPLETED_WITH_VARIANCE"].includes(transfer.status)) {
-      return NextResponse.json(
-        { error: "Returns can only be raised against completed transfers" },
-        { status: 409 },
-      );
-    }
-  }
-
   const reference_number = generateReturnReference();
 
-  const { data: returnRequest, error: insertError } = await supabaseAdmin
-    .from("return_requests")
-    .insert([
-      {
-        reference_number,
-        original_transfer_request_id: original_transfer_request_id ?? null,
-        sbu_id,
-        raised_by: user.id,
-        status: "PENDING_APPROVAL",
-        reason: reason.trim(),
-        notes: notes?.trim() ?? null,
-      },
-    ])
-    .select()
-    .single();
-
-  if (insertError) {
-    console.error(insertError);
-    return NextResponse.json({ error: insertError.message }, { status: 500 });
+  let photos: ParcelPhotoRecord[];
+  try {
+    photos = await uploadParcelPhotos("return_request", submission.photos);
+  } catch (err) {
+    console.error(err);
+    return NextResponse.json({ error: "Parcel photo upload failed" }, { status: 500 });
   }
 
-  const returnId = (returnRequest as any).id;
+  const {
+    data,
+    error: rpcError,
+    status: rpcStatus,
+  } = await supabaseAdmin.rpc("create_return_request_with_photos_atomic", {
+    p_actor_id: user.id,
+    p_reference_number: reference_number,
+    p_original_transfer_request_id: original_transfer_request_id ?? null,
+    p_reason: reason.trim(),
+    p_notes: notes?.trim() ?? null,
+    p_items: items,
+    p_photos: photos,
+  });
 
-  const lineInserts = items.map((item: any) => ({
-    return_request_id: returnId,
-    product_id: item.product_id,
-    quantity_to_return: item.quantity_to_return,
-  }));
-
-  const { error: lineError } = await supabaseAdmin.from("return_line_items").insert(lineInserts);
-  if (lineError) {
-    console.error(lineError);
-    return NextResponse.json({ error: lineError.message }, { status: 500 });
+  if (rpcError) {
+    await discardRejectedParcelPhotos(photos, rpcError, rpcStatus);
+    return NextResponse.json(
+      { error: rpcError.message },
+      { status: statusForRpcError(rpcError.message) },
+    );
   }
+
+  const created = data as AtomicReturnResult;
+  const returnId = created.id;
 
   // Notify BU Manager for their SBU
   const message = await buildReturnNotificationMessage({
     returnId,
-    headline: `Return request ${reference_number} requires your approval`,
+    headline: `Return request ${created.reference_number} requires your approval`,
     actorId: user.id,
     actorLabel: "Raised by",
   });
@@ -119,24 +119,20 @@ export async function POST(req: Request) {
     message,
     related_entity_id: returnId,
     dispatchChannels: true,
+    actionUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"}/returns/approvals`,
   });
 
-  await writeAuditLog({
-    entity_type: "return_request",
-    entity_id: returnId,
-    action: "create",
-    performed_by: user.id,
-    new_value: { reference_number, status: "PENDING_APPROVAL", sbu_id, reason },
-  });
-
-  return NextResponse.json({ id: returnId, reference_number }, { status: 201 });
+  return NextResponse.json(
+    { id: returnId, reference_number: created.reference_number },
+    { status: 201 },
+  );
 }
 
 /**
  * GET /api/return-requests
  * List return requests scoped by role.
  * UNIT_STAFF / BU_MANAGER → their SBU only
- * WAREHOUSE_MANAGER / ADMIN → all
+ * WAREHOUSE_MANAGER / FINANCE_MANAGER / ADMIN → all
  * Optional ?status= filter
  */
 export async function GET(req: Request) {
@@ -144,7 +140,13 @@ export async function GET(req: Request) {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const role = (user.user_metadata as any)?.role ?? "";
-  const allowedRoles = ["UNIT_STAFF", "BU_MANAGER", "WAREHOUSE_MANAGER", "ADMIN"];
+  const allowedRoles = [
+    "UNIT_STAFF",
+    "BU_MANAGER",
+    "WAREHOUSE_MANAGER",
+    "FINANCE_MANAGER",
+    "ADMIN",
+  ];
   if (!allowedRoles.includes(role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
@@ -159,10 +161,11 @@ export async function GET(req: Request) {
        raised_by, approved_by, approved_at, received_by, received_at,
        created_at, updated_at,
        original_transfer_request_id,
+       sbus ( id, name ),
        transfer_requests ( reference_number ),
        return_line_items (
          id, product_id, quantity_to_return, quantity_received,
-         products ( name, sku, unit_of_measure )
+         products ( name, sku, unit_of_measure, unit_cost )
        )`,
     )
     .order("created_at", { ascending: false });
@@ -175,7 +178,16 @@ export async function GET(req: Request) {
   }
 
   if (statusFilter) {
-    query = query.eq("status", statusFilter);
+    const statuses = statusFilter
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean);
+
+    if (statuses.length > 1) {
+      query = query.in("status", statuses);
+    } else if (statuses.length === 1) {
+      query = query.eq("status", statuses[0]);
+    }
   }
 
   const { data, error } = await query;

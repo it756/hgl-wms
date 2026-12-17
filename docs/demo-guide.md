@@ -186,7 +186,8 @@ All accounts use password: **`Demo@1234!`**
    | A4 Paper Ream                   | 30     | 30       | —                                               |
 
 3. Add condition notes: `1 toner cartridge damaged in transit — photographic evidence retained at branch`
-4. Submit. Status moves to **`COMPLETED_WITH_VARIANCE`** — the Warehouse Manager receives an automatic alert.
+4. In **Parcel Photos**, click **Open camera** and take at least one photo of the delivery (two at most). **Verify & Complete GRN** stays disabled until a photo is taken. Photos can only come from the live camera, not from files or the gallery, so present this scene on a device with a camera and allow camera access when the browser asks.
+5. Submit. Status moves to **`COMPLETED_WITH_VARIANCE`** — the Warehouse Manager receives an automatic alert. The photos are stored with the GRN and shown to reviewers on the variance screens.
 
 ### Talking points
 

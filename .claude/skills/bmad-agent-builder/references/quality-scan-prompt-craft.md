@@ -46,12 +46,13 @@ For stateless agents (`is_memory_agent: false`), apply all standard checks below
 Every SKILL.md must start with an `## Overview` section. For agents, this establishes the persona's mental model — who they are, what they do, and how they approach their work.
 
 A good agent Overview includes:
-| Element | Purpose | Guidance |
-|---------|---------|----------|
-| What this agent does and why | Mission and "good" looks like | 2-4 sentences. An agent that understands its mission makes better judgment calls. |
-| Domain framing | Conceptual vocabulary | Essential for domain-specific agents |
-| Theory of mind | User perspective understanding | Valuable for interactive agents |
-| Design rationale | WHY specific approaches were chosen | Prevents "optimization" of important constraints |
+
+| Element                      | Purpose                             | Guidance                                                                          |
+| ---------------------------- | ----------------------------------- | --------------------------------------------------------------------------------- |
+| What this agent does and why | Mission and "good" looks like       | 2-4 sentences. An agent that understands its mission makes better judgment calls. |
+| Domain framing               | Conceptual vocabulary               | Essential for domain-specific agents                                              |
+| Theory of mind               | User perspective understanding      | Valuable for interactive agents                                                   |
+| Design rationale             | WHY specific approaches were chosen | Prevents "optimization" of important constraints                                  |
 
 **When to flag Overview as excessive:**
 
@@ -129,25 +130,27 @@ Capability prompts (prompt `.md` files at skill root) are the working instructio
 ### Genuine Token Waste
 
 Flag these — always waste:
-| Pattern | Example | Fix |
-|---------|---------|-----|
-| Exact repetition | Same instruction in two sections | Remove duplicate |
-| Defensive padding | "Make sure to...", "Don't forget to..." | Direct imperative: "Load config first" |
-| Meta-explanation | "This agent is designed to..." | Delete — give instructions directly |
-| Explaining the model to itself | "You are an AI that..." | Delete — agent knows what it is |
-| Conversational filler | "Let's think about..." | Delete or replace with direct instruction |
+
+| Pattern                        | Example                                 | Fix                                       |
+| ------------------------------ | --------------------------------------- | ----------------------------------------- |
+| Exact repetition               | Same instruction in two sections        | Remove duplicate                          |
+| Defensive padding              | "Make sure to...", "Don't forget to..." | Direct imperative: "Load config first"    |
+| Meta-explanation               | "This agent is designed to..."          | Delete — give instructions directly       |
+| Explaining the model to itself | "You are an AI that..."                 | Delete — agent knows what it is           |
+| Conversational filler          | "Let's think about..."                  | Delete or replace with direct instruction |
 
 ### Context That Looks Like Waste But Isn't (Agent-Specific)
 
 Do NOT flag these:
-| Pattern | Why It's Valuable |
-|---------|-------------------|
-| Persona voice establishment | This IS the agent's identity — stripping it breaks the experience |
-| Communication style examples | Worth tokens when they shape how the agent talks |
-| Domain framing in Overview | Agent needs domain vocabulary for judgment calls |
-| Design rationale ("we do X because Y") | Prevents undermining design when improvising |
-| Theory of mind notes ("users may not know...") | Changes communication quality |
-| Warm/coaching tone for interactive agents | Affects the agent's personality expression |
+
+| Pattern                                        | Why It's Valuable                                                 |
+| ---------------------------------------------- | ----------------------------------------------------------------- |
+| Persona voice establishment                    | This IS the agent's identity — stripping it breaks the experience |
+| Communication style examples                   | Worth tokens when they shape how the agent talks                  |
+| Domain framing in Overview                     | Agent needs domain vocabulary for judgment calls                  |
+| Design rationale ("we do X because Y")         | Prevents undermining design when improvising                      |
+| Theory of mind notes ("users may not know...") | Changes communication quality                                     |
+| Warm/coaching tone for interactive agents      | Affects the agent's personality expression                        |
 
 ### Outcome vs Implementation Balance
 

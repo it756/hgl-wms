@@ -34,17 +34,18 @@ Prompts handle: interpret, classify with ambiguity, create, decide with incomple
 ### Pattern Recognition Checklist
 
 Table of signal verbs/patterns mapping to script types:
-| Signal Verb/Pattern | Script Type |
-|---------------------|-------------|
-| "validate", "check", "verify" | Validation script |
-| "count", "tally", "aggregate", "sum" | Metric/counting script |
-| "extract", "parse", "pull from" | Data extraction script |
-| "convert", "transform", "format" | Transformation script |
-| "compare", "diff", "match against" | Comparison script |
-| "scan for", "find all", "list all" | Pattern scanning script |
-| "check structure", "verify exists" | File structure checker |
-| "against schema", "conforms to" | Schema validation script |
-| "graph", "map dependencies" | Dependency analysis script |
+
+| Signal Verb/Pattern                  | Script Type                |
+| ------------------------------------ | -------------------------- |
+| "validate", "check", "verify"        | Validation script          |
+| "count", "tally", "aggregate", "sum" | Metric/counting script     |
+| "extract", "parse", "pull from"      | Data extraction script     |
+| "convert", "transform", "format"     | Transformation script      |
+| "compare", "diff", "match against"   | Comparison script          |
+| "scan for", "find all", "list all"   | Pattern scanning script    |
+| "check structure", "verify exists"   | File structure checker     |
+| "against schema", "conforms to"      | Schema validation script   |
+| "graph", "map dependencies"          | Dependency analysis script |
 
 ### The Outside-the-Box Test
 

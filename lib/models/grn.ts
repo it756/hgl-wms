@@ -1,4 +1,5 @@
 export type GRNStatus = "OPEN" | "SUBMITTED";
+export type GRNApprovalStatus = "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
 
 export interface GRN {
   id: string;
@@ -7,6 +8,10 @@ export interface GRN {
   date_received: string;
   condition_notes: string | null;
   has_variance: boolean;
+  approval_status: GRNApprovalStatus;
+  approved_by: string | null;
+  approved_at: string | null;
+  approval_notes: string | null;
   acknowledged: boolean;
   created_at: string;
   updated_at: string;
@@ -67,6 +72,7 @@ export interface SupplierGRNLineItem {
 }
 
 export interface SupplierGRNCreateInput {
+  purchase_request_id?: string;
   supplier_name: string;
   supplier_invoice_reference?: string;
   invoice_amount?: number;

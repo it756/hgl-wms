@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import HScrollArea from "@/components/HScrollArea";
-import { TableHead, Th, Td } from "@/components/Table";
+import { Table, TableHead, Th, Td } from "@/components/Table";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,6 +15,7 @@ import {
   TrendingDown,
   Loader2,
 } from "lucide-react";
+import DocumentUpload from "@/components/DocumentUpload";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -243,20 +244,35 @@ export default function AdminVarianceRegistryPage() {
                   </div>
                 </button>
 
-                {/* Expanded detail */}
-                {isOpen && grn && (
-                  <div className="border-t border-slate-100 px-5 py-4">
-                    {grn.condition_notes && (
-                      <p className="text-xs text-slate-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 mb-4">
-                        <strong>GRN Condition:</strong> {grn.condition_notes}
-                      </p>
-                    )}
+                  {/* Expanded detail */}
+                  {isOpen && grn && (
+                    <div className="border-t border-slate-100 px-5 py-4">
+                      {grn.condition_notes && (
+                        <p className="text-xs text-slate-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 mb-4">
+                          <strong>GRN Condition:</strong> {grn.condition_notes}
+                        </p>
+                      )}
+
+                      {/* Parcel photos and other GRN attachments */}
+                      <div className="mb-4">
+                        <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider mb-2">
+                          Parcel photos &amp; GRN documents
+                        </p>
+                        <DocumentUpload
+                          transactionType="grn"
+                          transactionId={grn.id}
+                          canDelete={false}
+                          readOnly
+                          showImagePreviews
+                          token={token()}
+                        />
+                      </div>
 
                     <HScrollArea
                       className="rounded-xl border border-slate-100"
                       maxHeightClassName="max-h-[40vh]"
                     >
-                      <table className="min-w-full divide-y divide-slate-100 text-xs">
+                      <Table className="min-w-full divide-y divide-slate-100 text-xs">
                         <TableHead>
                           <Th pinned>Product</Th>
                           <Th align="center">Issued</Th>
@@ -321,7 +337,7 @@ export default function AdminVarianceRegistryPage() {
                             );
                           })}
                         </tbody>
-                      </table>
+                      </Table>
                     </HScrollArea>
 
                     {/* Resolution legend */}
